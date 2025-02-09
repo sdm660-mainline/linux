@@ -969,6 +969,7 @@ properties:
               - asus,x00td-nt36672a
               - asus,x00td-td4310
               - sony,mermaid-row
+              - xiaomi,tulip
           - const: qcom,sdm636
 
       - items:
