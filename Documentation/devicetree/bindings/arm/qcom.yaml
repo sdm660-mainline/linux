@@ -971,6 +971,8 @@ properties:
               - asus,x00td-td4310
               - sony,mermaid-row
               - xiaomi,tulip
+              - xiaomi,whyred-shenchao
+              - xiaomi,whyred-tianma
           - const: qcom,sdm636
 
       - items:
