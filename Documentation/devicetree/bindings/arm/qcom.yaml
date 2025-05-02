@@ -970,6 +970,7 @@ properties:
           - enum:
               - asus,x00td-nt36672a
               - asus,x00td-td4310
+              - motorola,beckham
               - sony,mermaid-row
               - xiaomi,tulip
               - xiaomi,whyred-shenchao
