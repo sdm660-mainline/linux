@@ -970,6 +970,8 @@ properties:
           - enum:
               - asus,x00td-nt36672a
               - asus,x00td-td4310
+              - bbry,luna-boe
+              - bbry,luna-syna
               - motorola,beckham
               - sony,mermaid-row
               - xiaomi,tulip
@@ -979,6 +981,8 @@ properties:
 
       - items:
           - enum:
+              - bbry,athena-boe
+              - bbry,athena-syna
               - xiaomi,clover-lte
               - xiaomi,clover-plus
               - xiaomi,jasmine
