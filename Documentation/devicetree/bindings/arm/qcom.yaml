@@ -991,6 +991,7 @@ properties:
               - xiaomi,lavender-shenchao
               - xiaomi,lavender-tianma
               - xiaomi,platina
+              - vsmart,active1
           - const: qcom,sdm660
 
       - items:
