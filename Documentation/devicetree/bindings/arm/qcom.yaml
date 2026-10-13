@@ -973,6 +973,7 @@ properties:
               - bbry,luna-boe
               - bbry,luna-syna
               - motorola,beckham
+              - lenovo,sprout
               - sony,mermaid-row
               - xiaomi,tulip
               - xiaomi,whyred-shenchao
