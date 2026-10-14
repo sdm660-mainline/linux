@@ -350,6 +350,7 @@ dtb-$(CONFIG_ARCH_QCOM)	+= sdm636-asus-x00td-nt36672a.dtb
 dtb-$(CONFIG_ARCH_QCOM)	+= sdm636-asus-x00td-td4310.dtb
 dtb-$(CONFIG_ARCH_QCOM)	+= sdm636-bbry-luna-boe.dtb
 dtb-$(CONFIG_ARCH_QCOM)	+= sdm636-bbry-luna-syna.dtb
+dtb-$(CONFIG_ARCH_QCOM)	+= sdm636-lenovo-sprout.dtb
 dtb-$(CONFIG_ARCH_QCOM)	+= sdm636-motorola-beckham.dtb
 dtb-$(CONFIG_ARCH_QCOM)	+= sdm636-sony-xperia-ganges-mermaid.dtb
 dtb-$(CONFIG_ARCH_QCOM)	+= sdm636-xiaomi-tulip.dtb
