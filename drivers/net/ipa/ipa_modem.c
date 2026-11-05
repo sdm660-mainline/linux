@@ -19,6 +19,7 @@
 #include "ipa_endpoint.h"
 #include "ipa_mem.h"
 #include "ipa_modem.h"
+#include "ipa_qmi.h"
 #include "ipa_smp2p.h"
 #include "ipa_table.h"
 #include "ipa_uc.h"
@@ -409,11 +410,22 @@ int ipa_modem_stop(struct ipa *ipa)
 	return 0;
 }
 
-/* Treat a "clean" modem stop the same as a crash */
-static void ipa_modem_crashed(struct ipa *ipa)
+/* Handle the modem going away: a clean stop is treated like a crash,
+ * except that the pipeline clear is not issued, since the modem-side
+ * pipeline is being torn down and the confirmation can never arrive.
+ */
+static void ipa_modem_crashed(struct ipa *ipa, bool crashed)
 {
 	struct device *dev = ipa->dev;
 	int ret;
+
+	/* The modem is going away: forget its QMI address before the table
+	 * reset, so that in-flight or delayed filter-rule requests from the
+	 * dying modem are rejected (they would otherwise republish its rules
+	 * after ipa_table_reset()).  The next boot's service announcement
+	 * repopulates it.
+	 */
+	ipa_qmi_modem_clear(ipa);
 
 	/* Prevent the modem from triggering a call to ipa_setup() */
 	ipa_smp2p_irq_disable_setup(ipa);
@@ -434,7 +446,7 @@ static void ipa_modem_crashed(struct ipa *ipa)
 	if (ret)
 		dev_err(dev, "error %d flushing hash caches\n", ret);
 
-	ret = ipa_endpoint_modem_exception_reset_all(ipa);
+	ret = ipa_endpoint_modem_exception_reset_all(ipa, crashed);
 	if (ret)
 		dev_err(dev, "error %d resetting exception endpoint\n", ret);
 
@@ -475,7 +487,7 @@ static int ipa_modem_notify(struct notifier_block *nb, unsigned long action,
 		dev_info(dev, "received modem %s event\n",
 			 notify_data->crashed ? "crashed" : "stopping");
 		if (ipa->setup_complete)
-			ipa_modem_crashed(ipa);
+			ipa_modem_crashed(ipa, notify_data->crashed);
 		break;
 
 	case QCOM_SSR_AFTER_SHUTDOWN:
