@@ -157,6 +157,24 @@ static void ipa_qmi_indication(struct ipa_qmi *ipa_qmi)
  * with the AP sending the modem an INIT_DRIVER request.  Within
  * that request, the uc_loaded flag will be zero (false) for an
  * initial boot, non-zero (true) for a subsequent (SSR) boot.
+ *
+ * Concurrency: the handshake flags are plain bools updated from
+ * several contexts (the QMI workqueues, init_driver_work, and the UC
+ * interrupt thread) without a lock.  The setters that raise the
+ * gating flags (modem_ready, uc_ready, indication_requested) store
+ * them with smp_store_mb() and the checks read them with
+ * smp_load_acquire(),
+ * so a setter that observes a flag also sees the state the other
+ * setters left it in.  That is ordering, not exclusion: two setters
+ * racing can each load a stale sibling and return early - the flags
+ * are sticky and a later handshake event re-runs the check - and two
+ * callers that both reach the indication can send it twice, since
+ * indication_sent is a plain check-then-act.  Both races are bounded:
+ * ipa_modem_start() guards itself with a state cmpxchg, the
+ * indication is an idempotent notification, and racing the
+ * ipa_server_bye() clears can at worst start the modem after it went
+ * down.  A lock would have to be held across ipa_modem_start() and
+ * the data-format negotiation, which the QMI workqueues also reach.
  */
 static void ipa_qmi_ready(struct ipa_qmi *ipa_qmi)
 {
