@@ -224,7 +224,8 @@ static void ipa_server_indication_register(struct qmi_handle *qmi,
 				IPA_QMI_INDICATION_REGISTER_RSP_SZ,
 				ipa_indication_register_rsp_ei, &rsp);
 	if (!ret) {
-		ipa_qmi->indication_requested = true;
+		/* Order the store against concurrent setters */
+		smp_store_mb(ipa_qmi->indication_requested, true);
 		ipa_qmi_ready(ipa_qmi);		/* We might be ready now */
 	} else {
 		dev_err(ipa->dev,
@@ -253,7 +254,8 @@ static void ipa_server_driver_init_complete(struct qmi_handle *qmi,
 				IPA_QMI_DRIVER_INIT_COMPLETE_RSP_SZ,
 				ipa_driver_init_complete_rsp_ei, &rsp);
 	if (!ret) {
-		ipa_qmi->uc_ready = true;
+		/* Order the store against concurrent setters */
+		smp_store_mb(ipa_qmi->uc_ready, true);
 		ipa_qmi_ready(ipa_qmi);		/* We might be ready now */
 	} else {
 		dev_err(ipa->dev,
@@ -613,7 +615,12 @@ init_modem_driver_req(struct ipa_qmi *ipa_qmi)
 			req.hdr_proc_ctx_tbl_info.start + mem->size - 1;
 	}
 
-	/* Nothing to report for the compression table (zip_tbl_info) */
+	mem = ipa_mem_find(ipa, IPA_MEM_ZIP);
+	if (mem && mem->size) {
+		req.zip_tbl_info_valid = 1;
+		req.zip_tbl_info.start = ipa->mem_offset + mem->offset;
+		req.zip_tbl_info.end = req.zip_tbl_info.start + mem->size - 1;
+	}
 
 	mem = ipa_mem_find(ipa, IPA_MEM_V4_ROUTE_HASHED);
 	if (mem && mem->size) {
@@ -710,7 +717,8 @@ static void ipa_client_init_driver_work(struct work_struct *work)
 		dev_err(dev, "error %d awaiting init driver response\n", ret);
 
 	if (!ret) {
-		ipa_qmi->modem_ready = true;
+		/* Order the store against concurrent setters */
+		smp_store_mb(ipa_qmi->modem_ready, true);
 		ipa_qmi_ready(ipa_qmi);		/* We might be ready now */
 	} else {
 		/* If any error occurs we need to cancel the transaction */
@@ -842,6 +850,23 @@ err_client_handle_release:
 	memset(&ipa_qmi->client_handle, 0, sizeof(ipa_qmi->client_handle));
 
 	return ret;
+}
+
+/* With IPA v2.x the modem is not required to send a DRIVER_INIT_COMPLETE
+ * request to the AP.  We start operation as soon as the
+ * IPA_UC_RESPONSE_INIT_COMPLETED interrupt is triggered.
+ */
+void ipa_qmi_signal_uc_loaded(struct ipa *ipa)
+{
+	struct ipa_qmi *ipa_qmi = &ipa->qmi;
+
+	/* This is needed only on IPA v2.x */
+	if (ipa->version > IPA_VERSION_2_6L)
+		return;
+
+	/* Order the store against concurrent setters */
+	smp_store_mb(ipa_qmi->uc_ready, true);
+	ipa_qmi_ready(ipa_qmi);
 }
 
 /* Tear down IPA QMI handles */
