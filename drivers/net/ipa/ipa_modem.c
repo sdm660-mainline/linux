@@ -245,16 +245,21 @@ static void ipa_modem_netdev_setup(struct net_device *netdev)
  *
  * Suspend the modem's endpoints.
  */
-void ipa_modem_suspend(struct net_device *netdev)
+int ipa_modem_suspend(struct net_device *netdev)
 {
 	struct ipa_priv *priv;
+	int ret;
 
 	if (!(netdev->flags & IFF_UP))
-		return;
+		return 0;
 
 	priv = netdev_priv(netdev);
-	ipa_endpoint_suspend_one(priv->rx);
-	ipa_endpoint_suspend_one(priv->tx);
+
+	ret = ipa_endpoint_suspend_one(priv->rx);
+	if (ret)
+		return ret;
+
+	return ipa_endpoint_suspend_one(priv->tx);
 }
 
 /**
@@ -304,11 +309,17 @@ void ipa_modem_resume(struct net_device *netdev)
 		return;
 
 	priv = netdev_priv(netdev);
+	bool any_suspended = priv->tx->suspended || priv->rx->suspended;
+
 	ipa_endpoint_resume_one(priv->tx);
 	ipa_endpoint_resume_one(priv->rx);
 
-	/* Arrange for the TX queue to be restarted */
-	(void)queue_pm_work(&priv->work);
+	/* Arrange for the TX queue to be restarted only if an endpoint
+	 * was actually suspended; otherwise queueing the work (which
+	 * calls pm_runtime_get_sync()) is spurious on rollback paths.
+	 */
+	if (any_suspended)
+		(void)queue_pm_work(&priv->work);
 }
 
 int ipa_modem_start(struct ipa *ipa)
