@@ -164,6 +164,7 @@ struct ipa {
 	u32 filter_count;
 
 	struct ipa_interrupt *interrupt;
+	struct mutex uc_lock;	/* Serializes uc_loaded/uc_powered transitions */
 	bool uc_powered;
 	bool uc_loaded;
 

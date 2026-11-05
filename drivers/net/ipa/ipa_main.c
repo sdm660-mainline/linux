@@ -850,6 +850,7 @@ static int ipa_probe(struct platform_device *pdev)
 	ipa->version = data->version;
 	ipa->modem_route_count = data->modem_route_count;
 	mutex_init(&ipa->cmd_lock);
+	mutex_init(&ipa->uc_lock);
 	init_completion(&ipa->completion);
 
 	ret = ipa_reg_init(ipa, pdev);
@@ -963,6 +964,19 @@ static void ipa_remove(struct platform_device *pdev)
 	ret = pm_runtime_get_sync(dev);
 	if (WARN_ON(ret < 0))
 		goto out_power_put;
+
+	/* Quiesce the microcontroller interrupts before stopping the modem:
+	 * on v2.x the UC response handler is the only source of uc_ready, and
+	 * a response interrupt landing later would reach the released QMI
+	 * handles - or restart the netdev after ipa_modem_stop() below,
+	 * leaving it pointing at the freed IPA structure.  Masking alone is
+	 * not enough (an already-running ipa_isr_thread() can still dispatch
+	 * a UC interrupt), so quiesce also waits for in-flight handlers;
+	 * with the modem still running, a racing ipa_modem_start() cannot
+	 * get past its state check.  ipa_uc_deconfig() runs later and
+	 * tolerates the interrupts already being masked.
+	 */
+	ipa_interrupt_uc_quiesce(ipa);
 
 	if (ipa->setup_complete) {
 		ret = ipa_modem_stop(ipa);
