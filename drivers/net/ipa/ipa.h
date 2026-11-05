@@ -92,8 +92,8 @@ struct ipa_smp2p;
  * @system_hdr_addr:	DMA address of the IPA v2.x system header table
  * @system_hdr_virt:	Virtual address of the IPA v2.x system header table
  * @system_hdr_size:	Size (bytes) of the IPA v2.x system header table
- * @system_window_page:	Page for the zeroed window mapped at the IPA v2.x
- *			system table range
+ * @system_window_pages:	Pages for the zeroed window mapped at the IPA
+ *			v2.x system table range
  * @endpoint_count:	Number of defined bits in most bitmaps below
  * @available_count:	Number of defined bits in the available bitmap
  * @defined:		Bitmap of endpoints defined in config data
@@ -198,7 +198,7 @@ struct ipa {
 	size_t system_hdr_size;
 
 	/* Zeroed window mapped at the v2.x system table range */
-	struct page *system_window_page;
+	struct page **system_window_pages;
 
 	/* Bitmaps indicating endpoint state */
 	u32 endpoint_count;

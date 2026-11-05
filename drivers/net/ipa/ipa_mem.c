@@ -51,7 +51,7 @@ ipa_mem_zero_region_add(struct ipa_trans *trans, enum ipa_mem_id mem_id)
 	const struct ipa_mem *mem = ipa_mem_find(ipa, mem_id);
 	dma_addr_t addr = ipa->zero_addr;
 
-	if (!mem->size)
+	if (!mem || !mem->size)
 		return;
 
 	ipa_cmd_dma_shared_mem_add(trans, mem->offset, mem->size, addr, true);
@@ -89,11 +89,18 @@ int ipa_mem_setup(struct ipa *ipa)
 	/* Get a transaction to define the header memory region and to zero
 	 * the processing context and modem memory regions.
 	 */
-	trans = ipa_cmd_trans_alloc(ipa, 4);
+	trans = ipa_cmd_trans_alloc(ipa,
+				    ipa->version <= IPA_VERSION_2_6L ? 6 : 4);
 	if (!trans) {
 		dev_err(ipa->dev, "no transaction for memory setup\n");
 		return -EBUSY;
 	}
+
+	/* IPA v2.x keeps a header table in system (DRAM) memory as well;
+	 * tell the hardware where it is before initializing local headers.
+	 */
+	if (ipa->version <= IPA_VERSION_2_6L)
+		ipa_cmd_hdr_init_system_add(trans, ipa->system_hdr_addr);
 
 	/* Initialize IPA-local header memory.  The AP header region, if
 	 * present, is contiguous with and follows the modem header region,
@@ -110,11 +117,16 @@ int ipa_mem_setup(struct ipa *ipa)
 
 	ipa_mem_zero_region_add(trans, IPA_MEM_MODEM_PROC_CTX);
 	ipa_mem_zero_region_add(trans, IPA_MEM_AP_PROC_CTX);
+	ipa_mem_zero_region_add(trans, IPA_MEM_ZIP);
 	ipa_mem_zero_region_add(trans, IPA_MEM_MODEM);
 
 	ret = ipa_trans_commit_wait(trans);
 	if (ret)
 		return ret;
+
+	/* On IPA version <=2.6L (except 2.5) there is no PROC_CTX. */
+	if (ipa->version != IPA_VERSION_2_5 && ipa->version <= IPA_VERSION_2_6L)
+		return 0;
 
 	/* Tell the hardware where the processing context area is located */
 	mem = ipa_mem_find(ipa, IPA_MEM_MODEM_PROC_CTX);
@@ -153,6 +165,11 @@ static bool ipa_mem_id_valid(struct ipa *ipa, enum ipa_mem_id mem_id)
 	case IPA_MEM_STATS_QUOTA_MODEM:
 	case IPA_MEM_STATS_QUOTA_AP:
 	case IPA_MEM_END_MARKER:	/* pseudo region */
+		break;
+
+	case IPA_MEM_ZIP:
+		if (version != IPA_VERSION_2_6L)
+			return false;
 		break;
 
 	case IPA_MEM_STATS_TETHERING:
@@ -194,19 +211,24 @@ static bool ipa_mem_id_required(struct ipa *ipa, enum ipa_mem_id mem_id)
 	switch (mem_id) {
 	case IPA_MEM_UC_SHARED:
 	case IPA_MEM_UC_INFO:
-	case IPA_MEM_V4_FILTER_HASHED:
 	case IPA_MEM_V4_FILTER:
-	case IPA_MEM_V6_FILTER_HASHED:
 	case IPA_MEM_V6_FILTER:
-	case IPA_MEM_V4_ROUTE_HASHED:
 	case IPA_MEM_V4_ROUTE:
-	case IPA_MEM_V6_ROUTE_HASHED:
 	case IPA_MEM_V6_ROUTE:
 	case IPA_MEM_MODEM_HEADER:
-	case IPA_MEM_MODEM_PROC_CTX:
-	case IPA_MEM_AP_PROC_CTX:
 	case IPA_MEM_MODEM:
 		return true;
+
+	case IPA_MEM_V4_FILTER_HASHED:
+	case IPA_MEM_V6_FILTER_HASHED:
+	case IPA_MEM_V4_ROUTE_HASHED:
+	case IPA_MEM_V6_ROUTE_HASHED:
+		return ipa->version > IPA_VERSION_2_6L;
+
+	case IPA_MEM_MODEM_PROC_CTX:
+	case IPA_MEM_AP_PROC_CTX:
+		return ipa->version >= IPA_VERSION_3_0 ||
+		       ipa->version == IPA_VERSION_2_5;
 
 	case IPA_MEM_PDN_CONFIG:
 	case IPA_MEM_STATS_QUOTA_MODEM:
@@ -226,6 +248,7 @@ static bool ipa_mem_valid_one(struct ipa *ipa, const struct ipa_mem *mem)
 	enum ipa_mem_id mem_id = mem->id;
 	struct device *dev = ipa->dev;
 	u16 size_multiple;
+	u16 offset_multiple;
 
 	/* Make sure the memory region is valid for this version of IPA */
 	if (!ipa_mem_id_valid(ipa, mem_id)) {
@@ -238,13 +261,23 @@ static bool ipa_mem_valid_one(struct ipa *ipa, const struct ipa_mem *mem)
 		return false;
 	}
 
-	/* Other than modem memory, sizes must be a multiple of 8 */
-	size_multiple = mem_id == IPA_MEM_MODEM ? 4 : 8;
+	/* Other than modem memory, sizes must be a multiple of 8 (or 4 on
+	 * IPA v2.x, whose table entries are 32 bits wide).
+	 */
+	size_multiple = mem_id == IPA_MEM_MODEM ||
+			ipa->version <= IPA_VERSION_2_6L ? 4 : 8;
+
+	/* Offsets must be 4-byte aligned on IPA v2.x and 8-byte aligned
+	 * otherwise, including for modem memory.
+	 */
+	offset_multiple = ipa->version <= IPA_VERSION_2_6L ? 4 : 8;
+
 	if (mem->size % size_multiple)
 		dev_err(dev, "region %u size not a multiple of %u bytes\n",
 			mem_id, size_multiple);
-	else if (mem->offset % 8)
-		dev_err(dev, "region %u offset not 8-byte aligned\n", mem_id);
+	else if (mem->offset % offset_multiple)
+		dev_err(dev, "region %u offset not %u-byte aligned\n",
+			mem_id, offset_multiple);
 	else if (mem->offset < mem->canary_count * sizeof(__le32))
 		dev_err(dev, "region %u offset too small for %hu canaries\n",
 			mem_id, mem->canary_count);
@@ -336,11 +369,15 @@ int ipa_mem_config(struct ipa *ipa)
 	reg = ipa_reg(ipa, SHARED_MEM_SIZE);
 	val = ioread32(ipa->reg_virt + reg_offset(reg));
 
-	/* The fields in the register are in 8 byte units */
-	ipa->mem_offset = 8 * reg_decode(reg, MEM_BADDR, val);
-
-	/* Make sure the end is within the region's mapped space */
-	mem_size = 8 * reg_decode(reg, MEM_SIZE, val);
+	if (ipa->version <= IPA_VERSION_2_6L) {
+		/* On IPA v2.x the fields are in units of bytes */
+		ipa->mem_offset = reg_decode(reg, MEM_BADDR, val);
+		mem_size = reg_decode(reg, MEM_SIZE, val);
+	} else {
+		/* The fields in the register are in 8 byte units */
+		ipa->mem_offset = 8 * reg_decode(reg, MEM_BADDR, val);
+		mem_size = 8 * reg_decode(reg, MEM_SIZE, val);
+	}
 
 	/* If the sizes don't match, issue a warning */
 	if (ipa->mem_offset + mem_size < ipa->mem_size) {
@@ -360,9 +397,31 @@ int ipa_mem_config(struct ipa *ipa)
 	virt = dma_alloc_coherent(dev, IPA_MEM_MAX, &addr, GFP_KERNEL);
 	if (!virt)
 		return -ENOMEM;
+
 	ipa->zero_addr = addr;
 	ipa->zero_virt = virt;
 	ipa->zero_size = IPA_MEM_MAX;
+
+	/* IPA v2.x also keeps a header table in system (DRAM) memory; the
+	 * IPA needs to know where it is.  Allocate it now so the address is
+	 * stable before it is programmed during setup.
+	 */
+	if (ipa->version <= IPA_VERSION_2_6L) {
+		size_t size = IPA_SYSTEM_HDR_SIZE;
+
+		virt = dma_alloc_coherent(dev, size, &addr, GFP_KERNEL);
+		if (!virt) {
+			dma_free_coherent(dev, ipa->zero_size, ipa->zero_virt,
+					  ipa->zero_addr);
+			ipa->zero_size = 0;
+			return -ENOMEM;
+		}
+
+		memset(virt, 0, size);
+		ipa->system_hdr_addr = addr;
+		ipa->system_hdr_virt = virt;
+		ipa->system_hdr_size = size;
+	}
 
 	/* For each defined region, write "canary" values in the
 	 * space prior to the region's base address if indicated.
@@ -391,7 +450,7 @@ int ipa_mem_config(struct ipa *ipa)
 	return 0;
 
 err_dma_free:
-	dma_free_coherent(dev, IPA_MEM_MAX, ipa->zero_virt, ipa->zero_addr);
+	ipa_mem_deconfig(ipa);
 
 	return -EINVAL;
 }
@@ -405,6 +464,14 @@ void ipa_mem_deconfig(struct ipa *ipa)
 	ipa->zero_size = 0;
 	ipa->zero_virt = NULL;
 	ipa->zero_addr = 0;
+
+	if (ipa->system_hdr_size) {
+		dma_free_coherent(dev, ipa->system_hdr_size,
+				  ipa->system_hdr_virt, ipa->system_hdr_addr);
+		ipa->system_hdr_size = 0;
+		ipa->system_hdr_virt = NULL;
+		ipa->system_hdr_addr = 0;
+	}
 }
 
 /**
@@ -428,10 +495,12 @@ int ipa_mem_zero_modem(struct ipa *ipa)
 	 */
 	mutex_lock(&ipa->cmd_lock);
 
-	/* Get a transaction to zero the modem memory, modem header,
-	 * and modem processing context regions.
+	/* Get a transaction to zero the modem memory, modem header, and
+	 * processing context regions; on IPA v2.6L also the compression
+	 * command region (ZIP), so a restarted modem finds no commands
+	 * left by the crashed session.  Absent regions are skipped.
 	 */
-	trans = ipa_cmd_trans_alloc(ipa, 3);
+	trans = ipa_cmd_trans_alloc(ipa, 4);
 	if (!trans) {
 		dev_err(ipa->dev, "no transaction to zero modem memory\n");
 		ret = -EBUSY;
@@ -441,6 +510,7 @@ int ipa_mem_zero_modem(struct ipa *ipa)
 	ipa_mem_zero_region_add(trans, IPA_MEM_MODEM_HEADER);
 	ipa_mem_zero_region_add(trans, IPA_MEM_MODEM_PROC_CTX);
 	ipa_mem_zero_region_add(trans, IPA_MEM_MODEM);
+	ipa_mem_zero_region_add(trans, IPA_MEM_ZIP);
 
 	ret = ipa_trans_commit_wait(trans);
 out_unlock:
@@ -584,8 +654,14 @@ static int ipa_smem_init(struct ipa *ipa, size_t size)
 
 	domain = iommu_get_domain_for_dev(dev);
 	if (!domain) {
-		dev_err(dev, "no IOMMU domain found for SMEM\n");
-		return -EINVAL;
+		/* IPA v2.x has no IOMMU: access SMEM by physical address */
+		if (ipa->version > IPA_VERSION_2_6L) {
+			dev_err(dev, "no IOMMU domain found for SMEM\n");
+			return -EINVAL;
+		}
+		ipa->smem_iova = qcom_smem_virt_to_phys(virt);
+		ipa->smem_size = size;
+		return 0;
 	}
 
 	/* Align the address down and the size up to a page boundary */
@@ -610,6 +686,9 @@ static void ipa_smem_exit(struct ipa *ipa)
 	struct device *dev = ipa->dev;
 	struct iommu_domain *domain;
 
+	if (!ipa->smem_size)
+		return;	/* SMEM memory not used */
+
 	domain = iommu_get_domain_for_dev(dev);
 	if (domain) {
 		size_t size;
@@ -618,13 +697,39 @@ static void ipa_smem_exit(struct ipa *ipa)
 		if (size != ipa->smem_size)
 			dev_warn(dev, "unmapped %zu SMEM bytes, expected %zu\n",
 				 size, ipa->smem_size);
-
-	} else {
-		dev_err(dev, "couldn't get IPA IOMMU domain for SMEM\n");
 	}
+
+	/* On IPA v2.x without an IOMMU the region is accessed by physical
+	 * address; there is nothing to unmap.
+	 */
 
 	ipa->smem_size = 0;
 	ipa->smem_iova = 0;
+}
+
+/* Release the IPA v2.x system window mapping, if present */
+static void ipa_mem_window_exit(struct ipa *ipa)
+{
+	struct device *dev = ipa->dev;
+	struct iommu_domain *domain;
+	size_t npages = SZ_1M >> PAGE_SHIFT;
+	size_t n;
+
+	if (!ipa->system_window_pages)
+		return;
+
+	domain = iommu_get_domain_for_dev(dev);
+	if (domain) {
+		for (n = 0; n < npages; n++)
+			iommu_unmap(domain, IPA_V2_SYSTEM_WINDOW +
+				    (n << PAGE_SHIFT), PAGE_SIZE);
+	}
+
+	for (n = 0; n < npages; n++)
+		__free_pages(ipa->system_window_pages[n], 0);
+
+	kfree(ipa->system_window_pages);
+	ipa->system_window_pages = NULL;
 }
 
 /* Perform memory region-related initialization */
@@ -650,23 +755,107 @@ int ipa_mem_init(struct ipa *ipa, struct platform_device *pdev,
 	if (!ipa_table_mem_valid(ipa, true))
 		return -EINVAL;
 
-	ret = dma_set_mask_and_coherent(dev, DMA_BIT_MASK(64));
+	ret = dma_set_mask_and_coherent(dev, IPA_IS_64BIT(ipa->version) ?
+					 DMA_BIT_MASK(64) : DMA_BIT_MASK(32));
 	if (ret) {
 		dev_err(dev, "error %d setting DMA mask\n", ret);
 		return ret;
+	}
+
+	/* IPA v2.x keeps its system route/filter/header tables in DRAM
+	 * at a fixed, firmware-reserved range the hardware walks during
+	 * setup and at run time, so map a zeroed window covering it -
+	 * one order-0 page at a time (accessed through the IOMMU, so
+	 * the pages need not be contiguous, and a high-order
+	 * allocation can stall on a fragmented system).
+	 *
+	 * The device tree should reserve this range in the domain's IOVA
+	 * allocator (reserved-memory with an iommu-addresses property,
+	 * as the sdm630 DTS provides); without it a later DMA-API
+	 * mapping could be handed an overlapping IOVA.
+	 */
+	if (ipa->version <= IPA_VERSION_2_6L) {
+		struct iommu_domain *domain = iommu_get_domain_for_dev(dev);
+		size_t size = SZ_1M;
+		size_t npages = size >> PAGE_SHIFT;
+		struct page **pages;
+		size_t n;
+		int prot = IOMMU_READ | IOMMU_WRITE;
+
+		/*
+		 * Map cacheably when the device is DMA-coherent, as the
+		 * DMA and IOMMU layers do; a non-coherent path would
+		 * need cache maintenance impossible at a fixed IOVA.
+		 */
+		if (of_dma_is_coherent(dev->of_node))
+			prot |= IOMMU_CACHE;
+
+		/* An identity domain leaves DMA untranslated, so there is
+		 * nothing to map; a blocking domain cannot do DMA at all.
+		 * Only a paging domain needs the window.
+		 */
+		if (domain && (domain->type & __IOMMU_DOMAIN_PAGING)) {
+			pages = kmalloc_array(npages, sizeof(*pages),
+					      GFP_KERNEL);
+			if (!pages)
+				return -ENOMEM;
+
+			for (n = 0; n < npages; n++) {
+				struct page *page;
+
+				page = alloc_pages(GFP_KERNEL | __GFP_ZERO,
+						   0);
+				if (!page) {
+					ret = -ENOMEM;
+					break;
+				}
+
+				ret = iommu_map(domain,
+						IPA_V2_SYSTEM_WINDOW +
+						(n << PAGE_SHIFT),
+						page_to_phys(page), PAGE_SIZE,
+						prot, GFP_KERNEL);
+				if (ret) {
+					__free_pages(page, 0);
+					break;
+				}
+
+				pages[n] = page;
+			}
+
+			if (n < npages) {
+				/* Undo the partial window */
+				size_t m;
+
+				for (m = 0; m < n; m++) {
+					iommu_unmap(domain,
+						    IPA_V2_SYSTEM_WINDOW +
+						    (m << PAGE_SHIFT),
+						    PAGE_SIZE);
+					__free_pages(pages[m], 0);
+				}
+
+				kfree(pages);
+				return ret;
+			}
+
+			ipa->system_window_pages = pages;
+		}
 	}
 
 	res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "ipa-shared");
 	if (!res) {
 		dev_err(dev,
 			"DT error getting \"ipa-shared\" memory property\n");
-		return -ENODEV;
+		ret = -ENODEV;
+		goto err_window;
 	}
 
 	ipa->mem_virt = memremap(res->start, resource_size(res), MEMREMAP_WC);
 	if (!ipa->mem_virt) {
 		dev_err(dev, "unable to remap \"ipa-shared\" memory\n");
-		return -ENOMEM;
+		ret = -ENOMEM;
+		goto err_window;
 	}
 
 	ipa->mem_addr = res->start;
@@ -705,6 +894,8 @@ err_imem_exit:
 	ipa_imem_exit(ipa);
 err_unmap:
 	memunmap(ipa->mem_virt);
+err_window:
+	ipa_mem_window_exit(ipa);
 
 	return ret;
 }
@@ -712,6 +903,7 @@ err_unmap:
 /* Inverse of ipa_mem_init() */
 void ipa_mem_exit(struct ipa *ipa)
 {
+	ipa_mem_window_exit(ipa);
 	ipa_smem_exit(ipa);
 	ipa_imem_exit(ipa);
 	memunmap(ipa->mem_virt);
