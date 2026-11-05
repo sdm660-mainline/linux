@@ -420,6 +420,13 @@ void ipa_mem_deconfig(struct ipa *ipa)
 int ipa_mem_zero_modem(struct ipa *ipa)
 {
 	struct ipa_trans *trans;
+	int ret;
+
+	/* Command channel users must be serialized; see cmd_lock.  The
+	 * QMI filter rule install (server workqueue) can be running
+	 * concurrently on the modem SSR path.
+	 */
+	mutex_lock(&ipa->cmd_lock);
 
 	/* Get a transaction to zero the modem memory, modem header,
 	 * and modem processing context regions.
@@ -427,14 +434,19 @@ int ipa_mem_zero_modem(struct ipa *ipa)
 	trans = ipa_cmd_trans_alloc(ipa, 3);
 	if (!trans) {
 		dev_err(ipa->dev, "no transaction to zero modem memory\n");
-		return -EBUSY;
+		ret = -EBUSY;
+		goto out_unlock;
 	}
 
 	ipa_mem_zero_region_add(trans, IPA_MEM_MODEM_HEADER);
 	ipa_mem_zero_region_add(trans, IPA_MEM_MODEM_PROC_CTX);
 	ipa_mem_zero_region_add(trans, IPA_MEM_MODEM);
 
-	return ipa_trans_commit_wait(trans);
+	ret = ipa_trans_commit_wait(trans);
+out_unlock:
+	mutex_unlock(&ipa->cmd_lock);
+
+	return ret;
 }
 
 /**
