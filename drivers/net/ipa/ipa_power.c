@@ -124,11 +124,22 @@ static void ipa_power_disable(struct ipa *ipa)
 static int ipa_runtime_suspend(struct device *dev)
 {
 	struct ipa *ipa = dev_get_drvdata(dev);
+	int ret;
 
 	/* Endpoints aren't usable until setup is complete */
 	if (ipa->setup_complete) {
-		ipa_endpoint_suspend(ipa);
-		gsi_suspend(&ipa->gsi);
+		ret = ipa_endpoint_suspend(ipa);
+		if (ret) {
+			/* A channel failed to quiesce: undo the
+			 * partial suspend and keep the device active;
+			 * powering down now would gate the clocks and
+			 * interconnects while DMA is still in flight.
+			 */
+			ipa_endpoint_resume(ipa);
+			return ret;
+		}
+
+		ipa_dma_suspend(&ipa->dma_subsys);
 	}
 
 	ipa_power_disable(ipa);
@@ -147,7 +158,7 @@ static int ipa_runtime_resume(struct device *dev)
 
 	/* Endpoints aren't usable until setup is complete */
 	if (ipa->setup_complete) {
-		gsi_resume(&ipa->gsi);
+		ipa_dma_resume(&ipa->dma_subsys);
 		ipa_endpoint_resume(ipa);
 	}
 

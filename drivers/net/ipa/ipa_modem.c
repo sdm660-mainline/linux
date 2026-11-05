@@ -245,16 +245,21 @@ static void ipa_modem_netdev_setup(struct net_device *netdev)
  *
  * Suspend the modem's endpoints.
  */
-void ipa_modem_suspend(struct net_device *netdev)
+int ipa_modem_suspend(struct net_device *netdev)
 {
 	struct ipa_priv *priv;
+	int ret;
 
 	if (!(netdev->flags & IFF_UP))
-		return;
+		return 0;
 
 	priv = netdev_priv(netdev);
-	ipa_endpoint_suspend_one(priv->rx);
-	ipa_endpoint_suspend_one(priv->tx);
+
+	ret = ipa_endpoint_suspend_one(priv->rx);
+	if (ret)
+		return ret;
+
+	return ipa_endpoint_suspend_one(priv->tx);
 }
 
 /**
