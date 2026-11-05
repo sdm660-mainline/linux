@@ -75,24 +75,16 @@ properties:
   dma-coherent: true
 
   interconnects:
-    oneOf:
-      - items:
-          - description: Path leading to system memory
-          - description: Path between the AP and IPA config space
-      - items:
-          - description: Path leading to system memory
-          - description: Path leading to internal memory
-          - description: Path between the AP and IPA config space
+    items:
+      - description: Path leading to system memory
+      - description: Path leading to internal memory
+      - description: Path between the AP and IPA config space
 
   interconnect-names:
-    oneOf:
-      - items:
-          - const: memory
-          - const: config
-      - items:
-          - const: memory
-          - const: imem
-          - const: config
+    items:
+      - const: memory
+      - const: imem
+      - const: config
 
   memory-region:
     maxItems: 1

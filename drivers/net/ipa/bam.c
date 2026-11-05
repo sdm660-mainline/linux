@@ -386,6 +386,11 @@ static void bam_poll_work(struct work_struct *work)
 		if (smp_load_acquire(&channel->err_pending) &&
 		    !smp_load_acquire(&channel->stopping) &&
 		    !smp_load_acquire(&channel->suspending)) {
+			/* Block new commits while terminating/cancelling,
+			 * so producers cannot allocate or populate
+			 * transactions underneath the recovery.
+			 */
+			smp_store_release(&channel->stopping, true);
 			/* Best-effort: the pipe may still be active in
 			 * the IPA engine, and bam_dma_terminate_all()'s
 			 * contract asks callers to quiesce it first (a
@@ -404,6 +409,7 @@ static void bam_poll_work(struct work_struct *work)
 			 * transactions cancelled.
 			 */
 			smp_store_release(&channel->err_pending, false);
+			smp_store_release(&channel->stopping, false);
 		}
 
 		/* Skip stopped/suspended channels: polling them every
