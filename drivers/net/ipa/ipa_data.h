@@ -120,6 +120,7 @@ struct ipa_endpoint_data {
  * @channel_id:	GSI channel ID
  * @endpoint_id: IPA endpoint ID
  * @toward_ipa:	direction of data transfer
+ * @channel_name:	Name of the DMA channel, for BAM-based transports
  * @channel:	GSI channel configuration data (see above)
  * @endpoint:	IPA endpoint configuration data (see above)
  */
@@ -128,6 +129,7 @@ struct ipa_gsi_endpoint_data {
 	u8 channel_id;
 	u8 endpoint_id;
 	bool toward_ipa;
+	const char *channel_name;	/* used only for BAM DMA channels */
 
 	struct gsi_channel_data channel;
 	struct ipa_endpoint_data endpoint;
