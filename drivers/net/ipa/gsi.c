@@ -1619,6 +1619,7 @@ void gsi_channel_doorbell(struct ipa_channel *channel)
 /* Consult hardware, move newly completed transactions to completed state */
 static void gsi_channel_update(struct ipa_channel *channel)
 {
+	struct ipa_trans_info *trans_info = &channel->trans_info;
 	u32 evt_ring_id = channel->evt_ring_id;
 	struct ipa_dma *gsi = channel->dma_subsys;
 	struct gsi_evt_ring *evt_ring;
@@ -1627,6 +1628,28 @@ static void gsi_channel_update(struct ipa_channel *channel)
 	const struct reg *reg;
 	u32 offset;
 	u32 index;
+
+	/*
+	 * Retire cancelled transactions first: their hardware events
+	 * will never arrive (the channel was reset), so they cannot
+	 * wait for the event ring.  Transactions retire in order, one
+	 * per call; the NAPI poll loop drains the rest.  (Cancelled
+	 * transactions are marked by ipa_channel_trans_cancel_pending(),
+	 * which no longer advances the counters itself.)
+	 */
+	if (trans_info->pending_id != trans_info->committed_id) {
+		trans = &trans_info->trans[trans_info->pending_id %
+					   channel->tre_count];
+
+		/* Pair with the release stores in cancel_pending() */
+		if (smp_load_acquire(&trans->cancelled)) {
+			if (channel->toward_ipa)
+				gsi_trans_tx_completed(trans);
+
+			ipa_trans_move_complete(trans);
+			return;
+		}
+	}
 
 	evt_ring = &gsi->evt_ring[evt_ring_id];
 	ring = &evt_ring->ring;

@@ -628,6 +628,15 @@ int ipa_trans_commit_wait(struct ipa_trans *trans)
 		dev_err(dev, "transaction timeout (ch%u, %u TREs)\n",
 			trans->channel_id, trans->used_count);
 		ret = -ETIMEDOUT;
+	} else if (trans->cancelled) {
+		/*
+		 * The transaction was cancelled - e.g. its descriptors
+		 * were terminated - rather than completed by hardware.
+		 * Report the failure so that callers do not proceed as
+		 * if the transaction reached the device.  (The completion
+		 * wait provides the ordering for reading the flag.)
+		 */
+		ret = -ECANCELED;
 	}
 
 out_trans_free:
@@ -664,18 +673,24 @@ void ipa_channel_trans_cancel_pending(struct ipa_channel *channel)
 	if (trans_id == trans_info->committed_id)
 		return;
 
-	/* Mark all pending transactions cancelled */
+	/*
+	 * Mark all pending transactions cancelled.  They retire in
+	 * order through the transport's channel_update() operation,
+	 * which retires cancelled transactions without waiting for DMA
+	 * completion.  The counters must not be advanced here as well:
+	 * a concurrent update() would then compute deltas against a
+	 * pending_id that moved underneath it.
+	 */
 	do {
 		struct ipa_trans *trans;
 
 		trans = &trans_info->trans[trans_id % channel->tre_count];
-		trans->cancelled = true;
+
+		/* Pair with the acquire loads in the update operations */
+		smp_store_release(&trans->cancelled, true);
 	} while (++trans_id != trans_info->committed_id);
 
-	/* All pending transactions are now completed */
-	trans_info->pending_id = trans_info->committed_id;
-
-	/* Schedule NAPI polling to complete the cancelled transactions */
+	/* Schedule NAPI polling to retire the cancelled transactions */
 	napi_schedule(&channel->napi);
 }
 
