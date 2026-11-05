@@ -404,8 +404,12 @@ int ipa_modem_stop(struct ipa *ipa)
 	return 0;
 }
 
-/* Treat a "clean" modem stop the same as a crash */
-static void ipa_modem_crashed(struct ipa *ipa)
+/* Handle the modem going away: a clean stop is treated like a crash,
+ * except that the pipeline-clear confirmation is not waited for, since
+ * the modem-side pipeline is being torn down and the status packet can
+ * never arrive.
+ */
+static void ipa_modem_crashed(struct ipa *ipa, bool crashed)
 {
 	struct device *dev = ipa->dev;
 	int ret;
@@ -429,7 +433,7 @@ static void ipa_modem_crashed(struct ipa *ipa)
 	if (ret)
 		dev_err(dev, "error %d flushing hash caches\n", ret);
 
-	ret = ipa_endpoint_modem_exception_reset_all(ipa);
+	ret = ipa_endpoint_modem_exception_reset_all(ipa, crashed);
 	if (ret)
 		dev_err(dev, "error %d resetting exception endpoint\n", ret);
 
@@ -470,7 +474,7 @@ static int ipa_modem_notify(struct notifier_block *nb, unsigned long action,
 		dev_info(dev, "received modem %s event\n",
 			 notify_data->crashed ? "crashed" : "stopping");
 		if (ipa->setup_complete)
-			ipa_modem_crashed(ipa);
+			ipa_modem_crashed(ipa, notify_data->crashed);
 		break;
 
 	case QCOM_SSR_AFTER_SHUTDOWN:

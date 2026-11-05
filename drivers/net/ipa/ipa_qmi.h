@@ -8,6 +8,7 @@
 
 #include <linux/types.h>
 #include <linux/workqueue.h>
+#include <linux/mutex.h>
 
 #include <linux/soc/qcom/qmi.h>
 
@@ -18,7 +19,9 @@ struct ipa;
  * @client_handle:	Used to send an QMI requests to the modem
  * @server_handle:	Used to handle QMI requests from the modem
  * @modem_sq:		QMAP socket address for the modem QMI server
+ * @modem_sq_lock:	Mutex protecting modem_sq
  * @init_driver_work:	Work structure used for INIT_DRIVER message handling
+ * @teardown_started:	True once teardown has started (no new init_driver_work)
  * @initial_boot:	True if first boot has not yet completed
  * @uc_ready:		True once DRIVER_INIT_COMPLETE request received
  * @modem_ready:	True when INIT_DRIVER response received
@@ -31,7 +34,11 @@ struct ipa_qmi {
 
 	/* Information used for the client handle */
 	struct sockaddr_qrtr modem_sq;
+	struct mutex modem_sq_lock;
 	struct work_struct init_driver_work;
+
+	/* Set by ipa_qmi_teardown(): NEW_SERVER must not schedule work */
+	bool teardown_started;
 
 	/* Flags used in negotiating readiness */
 	bool initial_boot;

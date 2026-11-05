@@ -57,11 +57,12 @@ struct ipa_smp2p;
  *				downlink traffic to the AP WAN pipe
  * @wan_route_rule_virt:	Virtual address of the route rule that delivers
  *				downlink traffic to the AP WAN pipe
- * @proc_ctx_virt:		Virtual address of the processing context for
- *				the QMAP mux
- * @proc_ctx_addr:		DMA address of the processing context for the
- *				QMAP mux
- * @proc_ctx_size:		Size (bytes) of the QMAP processing context
+ * @hdr_table_virt:	Virtual address of the QMAP header template table
+ * @hdr_table_addr:	DMA address of the QMAP header template table
+ * @hdr_table_size:	Size (bytes) of the QMAP header template table
+ * @proc_ctx_virt:	Virtual address of the WAN route processing context
+ * @proc_ctx_addr:	DMA address of the WAN route processing context
+ * @proc_ctx_size:	Size (bytes) of the WAN route processing context
  * @route_table_addr:	DMA address of IPA v2.x route table content
  * @route_table_virt:	Virtual address of IPA v2.x route table content
  * @route_table_size:	Size (bytes) of IPA v2.x route table content
@@ -108,6 +109,8 @@ struct ipa_smp2p;
  * @modem_state:	State of modem (stopped, running)
  * @modem_netdev:	Network device structure used for modem
  * @qmi:		QMI information
+ * @cmd_lock:		Mutex serializing users of the IPA command TX channel;
+ *			its transaction allocator and pools are not locked
  */
 struct ipa {
 	struct ipa_dma dma_subsys;
@@ -118,9 +121,10 @@ struct ipa {
 	void *notifier;
 	struct ipa_smp2p *smp2p;
 	struct ipa_power *power;
+	struct mutex cmd_lock;
 
 	dma_addr_t table_addr;
-	__le64 *table_virt;
+	void *table_virt;
 	/* Separate filter/route table content used on IPA v2.x */
 	dma_addr_t filter_table_addr;
 	void *filter_table_virt;
@@ -140,10 +144,21 @@ struct ipa {
 	size_t dl_flt_rule_size;
 	dma_addr_t wan_route_rule_addr;
 	void *wan_route_rule_virt;
-	/* Processing context for the QMAP mux */
+	/* QMAP header template table and processing context used by the
+	 * WAN route (IPA v2.x); armed during filter rule installation.
+	 */
+	void *hdr_table_virt;
+	dma_addr_t hdr_table_addr;
+	size_t hdr_table_size;
 	void *proc_ctx_virt;
 	dma_addr_t proc_ctx_addr;
 	size_t proc_ctx_size;
+	/* True once the tables above have been armed in hardware.  A
+	 * commit failure leaves them allocated but unarmed, so a later
+	 * installation re-issues the commands with the same buffers
+	 * (which must not be freed: hardware may reference them).
+	 */
+	bool hdr_table_armed;
 	dma_addr_t route_table_addr;
 	void *route_table_virt;
 	size_t route_table_size;
