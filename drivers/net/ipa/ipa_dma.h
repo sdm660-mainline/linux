@@ -102,6 +102,10 @@ struct ipa_channel {
 	struct ipa_dma *dma_subsys;
 	bool toward_ipa;
 	bool command;			/* AP command TX channel or not */
+	bool err_pending;		/* BAM: deferred descriptor cleanup */
+	bool stopping;			/* BAM: stop/reset in progress; gates commits */
+	bool suspending;		/* BAM: suspend drain in progress; gates commits */
+	bool napi_enabled;		/* BAM: napi enabled in channel_start; gates suspend sync */
 
 	u8 trans_tre_max;		/* max TREs in a transaction */
 	u16 tre_count;
@@ -183,6 +187,7 @@ struct ipa_dma {
 
 	/* BAM channels may not deliver their completion interrupt; poll */
 	struct delayed_work poll_work;
+	bool poll_disabled;	/* Stop polling (set while suspended) */
 };
 
 /**
