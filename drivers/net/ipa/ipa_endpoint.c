@@ -596,23 +596,39 @@ void ipa_endpoint_modem_pause_all(struct ipa *ipa, bool enable)
 	}
 }
 
-/* Reset all modem endpoints to use the default exception endpoint */
-int ipa_endpoint_modem_exception_reset_all(struct ipa *ipa)
+/* Reset all modem endpoints to use the default exception endpoint.  The
+ * pipeline-clear confirmation is a status packet that travels through the
+ * modem-side pipeline; on a clean modem stop that pipeline is being torn
+ * down and the confirmation can never arrive, so wait_clear is false and
+ * the pipeline clear is not issued at all: issuing it would arm the
+ * completion, and a stray tag from this stop could then complete a later
+ * SSR's wait prematurely.
+ */
+int ipa_endpoint_modem_exception_reset_all(struct ipa *ipa, bool wait_clear)
 {
 	struct ipa_trans *trans;
 	u32 endpoint_id;
 	u32 count;
 	int ret;
 
-	/* We need one command per modem TX endpoint, plus the commands
-	 * that clear the pipeline.
+	/* Command channel users must be serialized; see cmd_lock.  The
+	 * QMI filter rule install (server workqueue) can be running
+	 * concurrently on the modem SSR path.
 	 */
-	count = ipa->modem_tx_count + ipa_cmd_pipeline_clear_count();
+	mutex_lock(&ipa->cmd_lock);
+
+	/* We need one command per modem TX endpoint, plus the commands
+	 * that clear the pipeline (only when it will be waited for).
+	 */
+	count = ipa->modem_tx_count;
+	if (wait_clear)
+		count += ipa_cmd_pipeline_clear_count();
 	trans = ipa_cmd_trans_alloc(ipa, count);
 	if (!trans) {
 		dev_err(ipa->dev,
 			"no transaction to reset modem exception endpoints\n");
-		return -EBUSY;
+		ret = -EBUSY;
+		goto out_unlock;
 	}
 
 	for_each_set_bit(endpoint_id, ipa->defined, ipa->endpoint_count) {
@@ -635,15 +651,21 @@ int ipa_endpoint_modem_exception_reset_all(struct ipa *ipa)
 		ipa_cmd_register_write_add(trans, offset, 0, ~0, false);
 	}
 
-	ipa_cmd_pipeline_clear_add(trans);
+	if (wait_clear)
+		ipa_cmd_pipeline_clear_add(trans);
 
 	ret = ipa_trans_commit_wait(trans);
 	if (ret)
-		return ret;
+		goto out_unlock;
 
-	ipa_cmd_pipeline_clear_wait(ipa);
+	if (wait_clear)
+		ipa_cmd_pipeline_clear_wait(ipa);
 
-	return 0;
+	ret = 0;
+out_unlock:
+	mutex_unlock(&ipa->cmd_lock);
+
+	return ret;
 }
 
 static void ipa_endpoint_init_cfg(struct ipa_endpoint *endpoint)
