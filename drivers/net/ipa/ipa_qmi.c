@@ -137,13 +137,12 @@ static void ipa_server_init_complete(struct ipa_qmi *ipa_qmi)
 		ipa_qmi->indication_sent = true;
 }
 
-/* If requested (and not already sent) send the INIT_COMPLETE indication */
+/* If requested (and not already sent) send the INIT_COMPLETE indication.
+ * handshake_lock must be held by the caller.
+ */
 static void ipa_qmi_indication(struct ipa_qmi *ipa_qmi)
 {
-	if (!ipa_qmi->indication_requested)
-		return;
-
-	if (ipa_qmi->indication_sent)
+	if (!ipa_qmi->indication_requested || ipa_qmi->indication_sent)
 		return;
 
 	ipa_server_init_complete(ipa_qmi);
@@ -157,27 +156,46 @@ static void ipa_qmi_indication(struct ipa_qmi *ipa_qmi)
  * with the AP sending the modem an INIT_DRIVER request.  Within
  * that request, the uc_loaded flag will be zero (false) for an
  * initial boot, non-zero (true) for a subsequent (SSR) boot.
+ *
+ * Concurrency: handshake_lock serializes the flag checks, the
+ * indication transition, and ipa_server_bye()'s resets.  All
+ * callers are sleepable (QMI workqueues, init_driver_work, and
+ * the threaded UC IRQ handler), so a mutex is safe here; it is
+ * released before ipa_modem_start() (which does not invoke QMI).
  */
-static void ipa_qmi_ready(struct ipa_qmi *ipa_qmi)
+/* Return true if the handshake is complete and the modem may start.
+ * handshake_lock must be held by the caller. */
+static bool ipa_qmi_ready_locked(struct ipa_qmi *ipa_qmi)
 {
-	struct ipa *ipa;
-	int ret;
-
 	/* We aren't ready until the modem and microcontroller are */
 	if (!ipa_qmi->modem_ready || !ipa_qmi->uc_ready)
-		return;
+		return false;
 
 	/* Send the indication message if it was requested */
 	ipa_qmi_indication(ipa_qmi);
 
 	/* The initial boot requires us to send the indication. */
-	if (ipa_qmi->initial_boot) {
-		if (!ipa_qmi->indication_sent)
-			return;
+	if (ipa_qmi->initial_boot && !ipa_qmi->indication_sent)
+		return false;
 
-		/* The initial modem boot completed successfully */
-		ipa_qmi->initial_boot = false;
-	}
+	/* The initial modem boot completed successfully */
+	ipa_qmi->initial_boot = false;
+
+	return true;
+}
+
+static void ipa_qmi_ready(struct ipa_qmi *ipa_qmi)
+{
+	struct ipa *ipa;
+	int ret;
+	bool ready;
+
+	mutex_lock(&ipa_qmi->handshake_lock);
+	ready = ipa_qmi_ready_locked(ipa_qmi);
+	mutex_unlock(&ipa_qmi->handshake_lock);
+
+	if (!ready)
+		return;
 
 	/* We're ready.  Start up normal operation */
 	ipa = container_of(ipa_qmi, struct ipa, qmi);
@@ -195,6 +213,11 @@ static void ipa_server_bye(struct qmi_handle *qmi, unsigned int node)
 
 	ipa_qmi = container_of(qmi, struct ipa_qmi, server_handle);
 
+	/* Take handshake_lock first (same order as the indication
+	 * path) so a reset cannot interleave with an in-flight
+	 * indication send and be overwritten by indication_sent.
+	 */
+	mutex_lock(&ipa_qmi->handshake_lock);
 	mutex_lock(&ipa_qmi->modem_sq_lock);
 	/* QRTR broadcasts BYE when any remote node goes away; only the
 	 * modem's own BYE may touch this state.  A cleared address is
@@ -216,6 +239,7 @@ static void ipa_server_bye(struct qmi_handle *qmi, unsigned int node)
 		ipa_qmi->indication_sent = false;
 	}
 	mutex_unlock(&ipa_qmi->modem_sq_lock);
+	mutex_unlock(&ipa_qmi->handshake_lock);
 }
 
 static const struct qmi_ops ipa_server_ops = {
@@ -267,7 +291,9 @@ static void ipa_server_indication_register(struct qmi_handle *qmi,
 				IPA_QMI_INDICATION_REGISTER_RSP_SZ,
 				ipa_indication_register_rsp_ei, &rsp);
 	if (!ret) {
+		mutex_lock(&ipa_qmi->handshake_lock);
 		ipa_qmi->indication_requested = true;
+		mutex_unlock(&ipa_qmi->handshake_lock);
 		ipa_qmi_ready(ipa_qmi);		/* We might be ready now */
 	} else {
 		dev_err(ipa->dev,
@@ -296,7 +322,9 @@ static void ipa_server_driver_init_complete(struct qmi_handle *qmi,
 				IPA_QMI_DRIVER_INIT_COMPLETE_RSP_SZ,
 				ipa_driver_init_complete_rsp_ei, &rsp);
 	if (!ret) {
+		mutex_lock(&ipa_qmi->handshake_lock);
 		ipa_qmi->uc_ready = true;
+		mutex_unlock(&ipa_qmi->handshake_lock);
 		ipa_qmi_ready(ipa_qmi);		/* We might be ready now */
 	} else {
 		dev_err(ipa->dev,
@@ -721,7 +749,12 @@ init_modem_driver_req(struct ipa_qmi *ipa_qmi)
 			req.hdr_proc_ctx_tbl_info.start + mem->size - 1;
 	}
 
-	/* Nothing to report for the compression table (zip_tbl_info) */
+	mem = ipa_mem_find(ipa, IPA_MEM_ZIP);
+	if (mem && mem->size) {
+		req.zip_tbl_info_valid = 1;
+		req.zip_tbl_info.start = ipa->mem_offset + mem->offset;
+		req.zip_tbl_info.end = req.zip_tbl_info.start + mem->size - 1;
+	}
 
 	mem = ipa_mem_find(ipa, IPA_MEM_V4_ROUTE_HASHED);
 	if (mem && mem->size) {
@@ -818,7 +851,9 @@ static void ipa_client_init_driver_work(struct work_struct *work)
 		dev_err(dev, "error %d awaiting init driver response\n", ret);
 
 	if (!ret) {
+		mutex_lock(&ipa_qmi->handshake_lock);
 		ipa_qmi->modem_ready = true;
+		mutex_unlock(&ipa_qmi->handshake_lock);
 		ipa_qmi_ready(ipa_qmi);		/* We might be ready now */
 	} else {
 		/* If any error occurs we need to cancel the transaction */
@@ -883,6 +918,7 @@ int ipa_qmi_setup(struct ipa *ipa)
 
 	ipa_qmi->initial_boot = true;
 	mutex_init(&ipa_qmi->modem_sq_lock);
+	mutex_init(&ipa_qmi->handshake_lock);
 
 	/* IPA v2.x modems send filter-rule and configuration requests over
 	 * the IPA QMI service; those messages are far larger than the
@@ -954,6 +990,24 @@ err_client_handle_release:
 	memset(&ipa_qmi->client_handle, 0, sizeof(ipa_qmi->client_handle));
 
 	return ret;
+}
+
+/* With IPA v2.x the modem is not required to send a DRIVER_INIT_COMPLETE
+ * request to the AP.  We start operation as soon as the
+ * IPA_UC_RESPONSE_INIT_COMPLETED interrupt is triggered.
+ */
+void ipa_qmi_signal_uc_loaded(struct ipa *ipa)
+{
+	struct ipa_qmi *ipa_qmi = &ipa->qmi;
+
+	/* This is needed only on IPA v2.x */
+	if (ipa->version > IPA_VERSION_2_6L)
+		return;
+
+	mutex_lock(&ipa_qmi->handshake_lock);
+	ipa_qmi->uc_ready = true;
+	mutex_unlock(&ipa_qmi->handshake_lock);
+	ipa_qmi_ready(ipa_qmi);
 }
 
 /* Tear down IPA QMI handles */
