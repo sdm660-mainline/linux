@@ -434,6 +434,15 @@
 			size = <0x0 0x4000>;
 			no-map;
 		};
+
+		/*
+		 * IPA v2.x system table window: IOVA-space reservation
+		 * (IOMMU_RESV_RESERVED, no reg) so the DMA allocator
+		 * cannot hand out an overlapping IOVA.
+		 */
+		ipa_sys_window: ipa-system-window {
+			iommu-addresses = <&ipa 0xfd900000 0x100000>;
+		};
 	};
 
 	smem: smem {
@@ -2249,6 +2258,59 @@
 				<GIC_SPI 274 IRQ_TYPE_LEVEL_HIGH>,
 				<GIC_SPI 275 IRQ_TYPE_LEVEL_HIGH>,
 				<GIC_SPI 276 IRQ_TYPE_LEVEL_HIGH>;
+
+			status = "disabled";
+		};
+
+		ipa_bam: dma-controller@14784000 {
+			compatible = "qcom,bam-v1.7.0";
+			reg = <0x14784000 0x27000>;
+			interrupts = <GIC_SPI 432 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&rpmcc RPM_SMD_IPA_CLK>;
+			clock-names = "bam_clk";
+			#dma-cells = <1>;
+			qcom,ee = <0>;
+
+			/*
+			 * The IPA BAM fetches its descriptor FIFO through the same
+			 * SMMU context as the IPA core.
+			 */
+			iommus = <&anoc2_smmu 0x19c0>;
+
+			status = "disabled";
+		};
+
+		ipa: ipa@147c0000 {
+			compatible = "qcom,sdm630-ipa";	/* v2.6L (SDM630/636/660/632) */
+								/* or "qcom,msm8996-ipa" for v2.5 */
+
+			reg = <0x147c0000 0x2000>,	/* "ipa-reg"  : IPA registers */
+			      <0x147c5000 0x2000>;	/* "ipa-shared": IPA SRAM */
+			reg-names = "ipa-reg", "ipa-shared";
+
+			interrupts = <GIC_SPI 333 IRQ_TYPE_EDGE_RISING>;
+			interrupt-names = "ipa";
+
+			clocks = <&rpmcc RPM_SMD_IPA_CLK>;
+			clock-names = "core";
+
+			interconnects = <&a2noc MASTER_IPA &bimc SLAVE_EBI>,
+					<&a2noc MASTER_IPA &snoc SLAVE_IMEM>,
+					<&gnoc MASTER_APSS_PROC &snoc SLAVE_IPA>;
+			interconnect-names = "memory", "imem", "config";
+
+			/* Pipe numbers equal the IPA channel IDs
+			 * (see data/ipa_data-v2.6L.c).
+			 */
+			dmas = <&ipa_bam 2>, <&ipa_bam 3>, <&ipa_bam 4>, <&ipa_bam 5>;
+			dma-names = "ap_lan_rx", "cmd_tx", "ap_modem_tx", "ap_modem_rx";
+
+			/* Keep if IPA sits behind the SMMU (SDM630 does). */
+			iommus = <&anoc2_smmu 0x19c0>, <&anoc2_smmu 0x19c2>;
+
+			memory-region = <&ipa_sys_window>;
+
+			dma-coherent;
 
 			status = "disabled";
 		};
