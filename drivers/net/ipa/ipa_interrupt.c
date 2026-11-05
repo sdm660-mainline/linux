@@ -177,6 +177,20 @@ void ipa_interrupt_disable(struct ipa *ipa, enum ipa_irq_id ipa_irq)
 	ipa_interrupt_enabled_update(ipa);
 }
 
+/* Mask the microcontroller interrupts and wait for any in-flight handler
+ * to complete.  The UC response handler signals the QMI layer (on v2.x
+ * the only source of uc_ready), so callers tearing down QMI state must
+ * quiesce the UC interrupts first: masking alone is not enough, because
+ * an already-running ipa_isr_thread() cached the enabled mask at entry
+ * and can still dispatch a UC interrupt.
+ */
+void ipa_interrupt_uc_quiesce(struct ipa *ipa)
+{
+	ipa_interrupt_disable(ipa, IPA_IRQ_UC_1);
+	ipa_interrupt_disable(ipa, IPA_IRQ_UC_0);
+	synchronize_irq(ipa->interrupt->irq);
+}
+
 void ipa_interrupt_irq_disable(struct ipa *ipa)
 {
 	disable_irq(ipa->interrupt->irq);
