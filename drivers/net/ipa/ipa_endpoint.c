@@ -1854,6 +1854,12 @@ void ipa_endpoint_disable_one(struct ipa_endpoint *endpoint)
 
 	if (!endpoint->toward_ipa) {
 		ipa_endpoint_replenish_disable(endpoint);
+		/* Wait for a replenish already underway to finish before
+		 * stopping the channel: it commits (advancing the transaction
+		 * counters) and would otherwise race the stop's counter
+		 * updates.  Mirrors ipa_endpoint_teardown_one().
+		 */
+		cancel_delayed_work_sync(&endpoint->replenish_work);
 		ipa_interrupt_suspend_disable(ipa->interrupt, endpoint_id);
 	}
 
@@ -1875,6 +1881,13 @@ int ipa_endpoint_suspend_one(struct ipa_endpoint *endpoint)
 
 	if (!endpoint->toward_ipa) {
 		ipa_endpoint_replenish_disable(endpoint);
+		/* Wait for a replenish already underway to finish before
+		 * suspending the channel: it commits (advancing the
+		 * transaction counters) and would otherwise race the
+		 * suspend's counter updates.  Mirrors
+		 * ipa_endpoint_disable_one().
+		 */
+		cancel_delayed_work_sync(&endpoint->replenish_work);
 		(void)ipa_endpoint_program_suspend(endpoint, true);
 	}
 

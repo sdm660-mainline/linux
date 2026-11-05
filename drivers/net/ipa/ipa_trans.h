@@ -32,6 +32,9 @@ struct ipa_trans_pool;
  * @dma_subsys: DMA subsystem pointer
  * @channel_id: Channel number transaction is associated with
  * @cancelled:	If set by the core code, transaction was cancelled
+ * @dma_done:	Set by the DMA transport once the transaction's
+ *		completion callbacks have run and its data is final
+ *		(BAM transport)
  * @rsvd_count:	Number of TREs reserved for this transaction
  * @used_count:	Number of TREs *used* (could be less than rsvd_count)
  * @len:	Number of bytes sent or received by the transaction
@@ -54,6 +57,7 @@ struct ipa_trans {
 	u8 channel_id;
 
 	bool cancelled;			/* true if transaction was cancelled */
+	bool dma_done;			/* transport callbacks have run */
 
 	u8 rsvd_count;			/* # TREs requested */
 	u8 used_count;			/* # entries used in sgl[] */
@@ -214,8 +218,9 @@ void ipa_trans_commit(struct ipa_trans *trans, bool ring_db);
  *			     to complete
  * @trans:	Transaction to commit
  *
- * Return:	0 if the transaction completed, or -ETIMEDOUT if it did
- *		not complete within the timeout window
+ * Return:	0 if the transaction completed, -ETIMEDOUT if it did not
+ *		complete within the timeout window, or -ECANCELED if the
+ *		transaction was cancelled rather than completed
  */
 int ipa_trans_commit_wait(struct ipa_trans *trans);
 
