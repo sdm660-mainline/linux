@@ -15,7 +15,8 @@ Contact:	Alex Elder <elder@kernel.org>
 Description:
 		The .../XXXXXXX.ipa/version file contains the IPA hardware
 		version, as a period-separated set of two or three integers
-		(e.g., "3.5.1" or "4.2").
+		(e.g., "3.5.1" or "4.2").  IPA v2.6L hardware reports the
+		version as "2.6L", with an "L" suffix.
 
 What:		.../XXXXXXX.ipa/feature/
 Date:		June 2021
@@ -34,7 +35,9 @@ Description:
 		The .../XXXXXXX.ipa/feature/rx_offload file contains a
 		string indicating the type of receive checksum offload
 		that is supported by the hardware.  The possible values
-		are "MAPv4" or "MAPv5".
+		are "MAP", "MAPv4", or "MAPv5".  "MAP" indicates that
+		the hardware uses the plain MAP header with no checksum
+		offload.
 
 What:		.../XXXXXXX.ipa/feature/tx_offload
 Date:		June 2021
@@ -44,7 +47,9 @@ Description:
 		The .../XXXXXXX.ipa/feature/tx_offload file contains a
 		string indicating the type of transmit checksum offload
 		that is supported by the hardware.  The possible values
-		are "MAPv4" or "MAPv5".
+		are "MAP", "MAPv4", or "MAPv5".  "MAP" indicates that
+		the hardware uses the plain MAP header with no checksum
+		offload.
 
 What:		.../XXXXXXX.ipa/endpoint_id/
 Date:		July 2022
