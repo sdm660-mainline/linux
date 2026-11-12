@@ -4,7 +4,7 @@
 $id: http://devicetree.org/schemas/sound/maxim,max98925.yaml#
 $schema: http://devicetree.org/meta-schemas/core.yaml#
 
-title: Maxim Integrated MAX98925/MAX98926/MAX98927 speaker amplifier
+title: Maxim Integrated MAX98925/MAX98926/MAX98927/MAX98937 speaker amplifier
 
 maintainers:
   - Ryan Lee <ryans.lee@maximintegrated.com>
@@ -15,6 +15,7 @@ properties:
       - maxim,max98925
       - maxim,max98926
       - maxim,max98927
+      - maxim,max98937
 
   reg:
     maxItems: 1
@@ -63,6 +64,7 @@ allOf:
           contains:
             enum:
               - maxim,max98927
+              - maxim,max98937
     then:
       properties:
         vmon-slot-no:
