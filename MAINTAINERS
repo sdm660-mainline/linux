@@ -22594,6 +22594,7 @@ L:	linux-arm-msm@vger.kernel.org
 L:	linux-input@vger.kernel.org
 S:	Maintained
 F:	Documentation/devicetree/bindings/input/qcom,pmi8998-haptics.yaml
+F:	drivers/input/misc/qcom-pmi8998-haptics.c
 F:	include/dt-bindings/input/qcom,haptics.h
 
 QUALCOMM PPE DRIVER

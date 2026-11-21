@@ -236,6 +236,19 @@ config INPUT_PMIC8XXX_PWRKEY
 	  To compile this driver as a module, choose M here: the
 	  module will be called pmic8xxx-pwrkey.
 
+config INPUT_QCOM_PMI8998_HAPTICS
+	tristate "Qualcomm PMI8998 / PM660 haptics support"
+	depends on MFD_SPMI_PMIC || COMPILE_TEST
+	select REGMAP
+	help
+	  Say Y here to enable support for the haptics module found in the
+	  Qualcomm PMI8998 and PM660 PMICs. It drives a linear resonant
+	  actuator (LRA) or an eccentric rotating mass (ERM) motor through the
+	  Linux input force-feedback framework.
+
+	  To compile this driver as a module, choose M here: the module will
+	  be called qcom-pmi8998-haptics.
+
 config INPUT_SPARCSPKR
 	tristate "SPARC Speaker support"
 	depends on PCI && SPARC64
