@@ -2360,7 +2360,7 @@
 			clock-names = "xo";
 
 			memory-region = <&adsp_region>;
-			power-domains = <&rpmpd RPMPD_VDDCX>;
+			power-domains = <&rpmpd RPMPD_SSCCX>;
 			power-domain-names = "cx";
 
 			qcom,smem-states = <&adsp_smp2p_out 0>;
