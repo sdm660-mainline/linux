@@ -31,6 +31,7 @@
 
 	aliases {
 		serial0 = &blsp1_uart2; /* Debug UART */
+		serial1 = &blsp2_uart1; /* Bluetooth UART */
 	};
 
 	battery: battery {
@@ -172,6 +173,19 @@
 
 &blsp1_uart2 {
 	status = "okay";
+};
+
+&blsp2_uart1 {
+	status = "okay";
+
+	bluetooth {
+		compatible = "qcom,wcn3990-bt";
+		vddio-supply = <&vreg_pmu_io>;
+		vddxo-supply = <&vreg_pmu_xo>;
+		vddrf-supply = <&vreg_pmu_rf>;
+		vddch0-supply = <&vreg_pmu_ch0>;
+		max-speed = <3200000>;
+	};
 };
 
 &mdss {
