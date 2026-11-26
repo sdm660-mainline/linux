@@ -131,6 +131,16 @@
 			reg = <0x0 0x9d400000 0x0 (1080 * 2246 * 4)>;
 			no-map;
 		};
+
+		/* Same region the vendor kernel uses for pstore */
+		ramoops@aff00000 {
+			compatible = "ramoops";
+			reg = <0x0 0xaff00000 0x0 0x100000>;
+			console-size = <0x80000>;
+			record-size = <0x20000>;
+			pmsg-size = <0x20000>;
+			ftrace-size = <0>;
+		};
 	};
 
 	vph_pwr: vph-pwr-regulator {
