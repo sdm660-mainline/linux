@@ -257,6 +257,13 @@
 	status = "okay";
 };
 
+&remoteproc_mss {
+	firmware-name = "qcom/sdm636/lenovo/sprout/mba.mbn",
+			"qcom/sdm636/lenovo/sprout/modem.mdt";
+
+	status = "okay";
+};
+
 &rpm_requests {
 	regulators-0 {
 		compatible = "qcom,rpm-pm660l-regulators";
