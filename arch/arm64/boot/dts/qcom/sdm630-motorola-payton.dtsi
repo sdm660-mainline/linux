@@ -430,6 +430,25 @@
 	status = "okay";
 };
 
+&slim_ngd {
+	status = "okay";
+
+	slim@1 {
+		reg = <1>;
+		#address-cells = <2>;
+		#size-cells = <0>;
+
+		cs47l35_slim: codec@0,0 {
+			compatible = "slim1fa,6360";
+			reg = <0 0>;
+		};
+	};
+};
+
+&slimbam {
+	status = "okay";
+};
+
 &tlmm {
 	/* blsp_spi1 */
 	gpio-reserved-ranges = <0 4>;
