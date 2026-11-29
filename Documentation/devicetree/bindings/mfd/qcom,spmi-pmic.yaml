@@ -217,9 +217,7 @@ patternProperties:
 
   "^vibrator@[0-9a-f]+$":
     type: object
-    oneOf:
-      - $ref: /schemas/input/qcom,pmi8998-haptics.yaml#
-      - $ref: /schemas/input/qcom,pm8xxx-vib.yaml#
+    $ref: /schemas/input/qcom,pm8xxx-vib.yaml#
 
   "^mpps@[0-9a-f]+$":
     type: object
