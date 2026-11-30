@@ -163,6 +163,9 @@
 		reg = <0>;
 		spi-max-frequency = <26000000>;
 
+		clocks = <&sleep_clk>;
+		clock-names = "mclk2";
+
 		interrupts-extended = <&tlmm 21 IRQ_TYPE_LEVEL_LOW>;
 		interrupt-controller;
 		#interrupt-cells = <2>;
@@ -180,7 +183,8 @@
 		DCVDD-supply = <&vreg_l13a_1p8>;
 		SPKVDD-supply = <&vreg_dummy>;
 
-		pinctrl-0 = <&cs47l35_irq_default>, <&cs47l35_reset_default>;
+		pinctrl-0 = <&cs47l35_irq_default>, <&cs47l35_reset_default>,
+			    <&cs47l35_mclk2_default>;
 		pinctrl-names = "default";
 	};
 };
@@ -228,6 +232,18 @@
 	power-supplies = <&pm660_charger>;
 
 	status = "okay";
+};
+
+&pm660_gpios {
+	cs47l35_mclk2_default: cs47l35-mclk2-default-state {
+		pins = "gpio2";
+		function = PMIC_GPIO_FUNC_FUNC1;
+
+		input-disable;
+		output-enable;
+		bias-pull-down;
+		power-source = <0>;
+	};
 };
 
 &pm660_rradc {
