@@ -208,15 +208,28 @@ static int qcom_smd_qrtr_device_unregister(struct device *dev, void *data)
 	return 0;
 }
 
-/* from smd to qrtr */
-static int qcom_smd_qrtr_callback(struct rpmsg_device *rpdev,
-				  void *data, int len, void *priv, u32 addr)
-{
-	struct qrtr_smd_dev *qsdev = dev_get_drvdata(&rpdev->dev);
-	int rc;
+/* The rpmsg core opens the channel before it calls our probe, so the remote
+ * may send packets before the QRTR endpoint is registered. SMD retries a
+ * packet whose callback fails, but GLINK drops it, and losing the remote's
+ * HELLO this way leaves the link without any service announcements. Packets
+ * that arrive while the driver data is not set are therefore held in a
+ * device resource. Probe posts them once the endpoint is registered; if
+ * probe fails or the driver is unbound, the driver core frees them.
+ *
+ * One lock for all devices is enough: the callback takes it only while the
+ * driver data is not set, and before probe there is no per-device place to
+ * keep a lock.
+ */
+static DEFINE_SPINLOCK(qrtr_smd_held_lock);
 
-	if (!qsdev)
-		return -EAGAIN;
+static void qcom_smd_qrtr_held_release(struct device *dev, void *res)
+{
+	__skb_queue_purge(res);
+}
+
+static int qcom_smd_qrtr_post(struct qrtr_smd_dev *qsdev, void *data, int len)
+{
+	int rc;
 
 	rc = qrtr_endpoint_post(&qsdev->ep, data, len);
 	if (rc == -EINVAL) {
@@ -226,6 +239,91 @@ static int qcom_smd_qrtr_callback(struct rpmsg_device *rpdev,
 	}
 
 	return rc;
+}
+
+static int qcom_smd_qrtr_hold(struct rpmsg_device *rpdev, void *data, int len)
+{
+	struct qrtr_smd_dev *qsdev;
+	struct sk_buff_head *held;
+	struct sk_buff *skb;
+	unsigned long flags;
+	int rc = 0;
+
+	spin_lock_irqsave(&qrtr_smd_held_lock, flags);
+
+	/* probe may have finished in the meantime */
+	qsdev = dev_get_drvdata(&rpdev->dev);
+	if (qsdev) {
+		rc = qcom_smd_qrtr_post(qsdev, data, len);
+		goto out;
+	}
+
+	held = devres_find(&rpdev->dev, qcom_smd_qrtr_held_release, NULL, NULL);
+	if (!held) {
+		held = devres_alloc(qcom_smd_qrtr_held_release, sizeof(*held),
+				    GFP_ATOMIC);
+		if (!held) {
+			rc = -ENOMEM;
+			goto out;
+		}
+		__skb_queue_head_init(held);
+		devres_add(&rpdev->dev, held);
+	}
+
+	skb = alloc_skb(len, GFP_ATOMIC);
+	if (!skb) {
+		rc = -ENOMEM;
+		goto out;
+	}
+	skb_put_data(skb, data, len);
+	__skb_queue_tail(held, skb);
+
+out:
+	spin_unlock_irqrestore(&qrtr_smd_held_lock, flags);
+
+	return rc;
+}
+
+/* Post the packets held during probe, then publish @qsdev so the callback
+ * posts directly. Both happen under the lock, so held packets are posted
+ * before any packet that arrives later.
+ */
+static unsigned int qcom_smd_qrtr_post_held(struct rpmsg_device *rpdev,
+					    struct qrtr_smd_dev *qsdev)
+{
+	struct sk_buff_head *held;
+	unsigned int count = 0;
+	struct sk_buff *skb;
+	unsigned long flags;
+
+	spin_lock_irqsave(&qrtr_smd_held_lock, flags);
+
+	held = devres_find(&rpdev->dev, qcom_smd_qrtr_held_release, NULL, NULL);
+	if (held) {
+		while ((skb = __skb_dequeue(held))) {
+			qcom_smd_qrtr_post(qsdev, skb->data, skb->len);
+			consume_skb(skb);
+			count++;
+		}
+	}
+
+	dev_set_drvdata(&rpdev->dev, qsdev);
+
+	spin_unlock_irqrestore(&qrtr_smd_held_lock, flags);
+
+	return count;
+}
+
+/* from smd to qrtr */
+static int qcom_smd_qrtr_callback(struct rpmsg_device *rpdev,
+				  void *data, int len, void *priv, u32 addr)
+{
+	struct qrtr_smd_dev *qsdev = dev_get_drvdata(&rpdev->dev);
+
+	if (!qsdev)
+		return qcom_smd_qrtr_hold(rpdev, data, len);
+
+	return qcom_smd_qrtr_post(qsdev, data, len);
 }
 
 /* from qrtr to smd */
@@ -251,6 +349,7 @@ out:
 static int qcom_smd_qrtr_probe(struct rpmsg_device *rpdev)
 {
 	struct qrtr_smd_dev *qsdev;
+	unsigned int held;
 	int rc;
 
 	qsdev = devm_kzalloc(&rpdev->dev, sizeof(*qsdev), GFP_KERNEL);
@@ -267,9 +366,10 @@ static int qcom_smd_qrtr_probe(struct rpmsg_device *rpdev)
 	if (rc)
 		return rc;
 
-	dev_set_drvdata(&rpdev->dev, qsdev);
+	held = qcom_smd_qrtr_post_held(rpdev, qsdev);
 
-	dev_dbg(&rpdev->dev, "Qualcomm SMD QRTR driver probed\n");
+	dev_dbg(&rpdev->dev, "Qualcomm SMD QRTR driver probed, held packets: %u\n",
+		held);
 
 	return 0;
 }
