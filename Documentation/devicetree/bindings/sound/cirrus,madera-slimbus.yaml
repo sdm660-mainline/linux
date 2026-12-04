@@ -1,0 +1,40 @@
+# SPDX-License-Identifier: GPL-2.0-only OR BSD-2-Clause
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/sound/cirrus,madera-slimbus.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: Cirrus Logic Madera class audio CODECs on SLIMbus
+
+maintainers:
+  - patches@opensource.cirrus.com
+
+description:
+  A Madera codec with a SLIMbus audio interface is a device of its own on
+  that bus, beside the node on its control bus, which is described in
+  Documentation/devicetree/bindings/mfd/cirrus,madera.yaml.
+
+properties:
+  compatible:
+    const: slim1fa,6360 # CS47L35
+
+  reg:
+    maxItems: 1
+
+required:
+  - compatible
+  - reg
+
+additionalProperties: false
+
+examples:
+  - |
+    slim {
+        #address-cells = <2>;
+        #size-cells = <0>;
+
+        codec@0,0 {
+            compatible = "slim1fa,6360";
+            reg = <0 0>;
+        };
+    };

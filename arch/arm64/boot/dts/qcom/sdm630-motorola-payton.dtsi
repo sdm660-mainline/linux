@@ -123,6 +123,13 @@
 		};
 	};
 
+	vreg_dummy: regulator-dummy {
+		compatible = "regulator-fixed";
+		regulator-name = "dummy";
+
+		regulator-always-on;
+	};
+
 	vph_pwr: regulator-vph-pwr {
 		compatible = "regulator-fixed";
 		regulator-name = "vph_pwr";
@@ -146,6 +153,40 @@
 
 &blsp1_uart2 {
 	status = "okay";
+};
+
+&blsp_spi7 {
+	status = "okay";
+
+	codec@0 {
+		compatible = "cirrus,cs47l35";
+		reg = <0>;
+		spi-max-frequency = <26000000>;
+
+		clocks = <&sleep_clk>;
+		clock-names = "mclk2";
+
+		interrupts-extended = <&tlmm 21 IRQ_TYPE_LEVEL_LOW>;
+		interrupt-controller;
+		#interrupt-cells = <2>;
+
+		gpio-controller;
+		#gpio-cells = <2>;
+
+		reset-gpios = <&tlmm 55 GPIO_ACTIVE_LOW>;
+
+		AVDD-supply = <&vreg_l13a_1p8>;
+		DBVDD1-supply = <&vreg_l13a_1p8>;
+		DBVDD2-supply = <&vreg_l13a_1p8>;
+		CPVDD1-supply = <&vreg_l13a_1p8>;
+		CPVDD2-supply = <&vreg_l14a_1p8>;
+		DCVDD-supply = <&vreg_l13a_1p8>;
+		SPKVDD-supply = <&vreg_dummy>;
+
+		pinctrl-0 = <&cs47l35_irq_default>, <&cs47l35_reset_default>,
+			    <&cs47l35_mclk2_default>;
+		pinctrl-names = "default";
+	};
 };
 
 &mdss {
@@ -191,6 +232,18 @@
 	power-supplies = <&pm660_charger>;
 
 	status = "okay";
+};
+
+&pm660_gpios {
+	cs47l35_mclk2_default: cs47l35-mclk2-default-state {
+		pins = "gpio2";
+		function = PMIC_GPIO_FUNC_FUNC1;
+
+		input-disable;
+		output-enable;
+		bias-pull-down;
+		power-source = <0>;
+	};
 };
 
 &pm660_rradc {
@@ -339,6 +392,17 @@
 			regulator-max-microvolt = <1950000>;
 		};
 
+		vreg_l13a_1p8: l13 {
+			regulator-min-microvolt = <1780000>;
+			regulator-max-microvolt = <1950000>;
+		};
+
+		vreg_l14a_1p8: l14 {
+			regulator-min-microvolt = <1710000>;
+			regulator-max-microvolt = <1900000>;
+			regulator-always-on;
+		};
+
 		vreg_l19a_3p3: l19 {
 			regulator-min-microvolt = <3200000>;
 			regulator-max-microvolt = <3400000>;
@@ -366,9 +430,44 @@
 	status = "okay";
 };
 
+&slim_ngd {
+	status = "okay";
+
+	slim@1 {
+		reg = <1>;
+		#address-cells = <2>;
+		#size-cells = <0>;
+
+		cs47l35_slim: codec@0,0 {
+			compatible = "slim1fa,6360";
+			reg = <0 0>;
+		};
+	};
+};
+
+&slimbam {
+	status = "okay";
+};
+
 &tlmm {
 	/* blsp_spi1 */
 	gpio-reserved-ranges = <0 4>;
+
+	cs47l35_irq_default: cs47l35-irq-default-state {
+		pins = "gpio21";
+		function = "gpio";
+
+		drive-strength = <2>;
+		bias-pull-up;
+	};
+
+	cs47l35_reset_default: cs47l35-reset-default-state {
+		pins = "gpio55";
+		function = "gpio";
+
+		drive-strength = <2>;
+		bias-pull-up;
+	};
 
 	panel_reset_active: panel-reset-active-state {
 		pins = "gpio53";

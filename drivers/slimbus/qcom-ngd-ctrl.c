@@ -1203,6 +1203,15 @@ static int qcom_slim_ngd_power_up(struct qcom_slim_ngd_ctrl *ctrl)
 			dev_info(ctrl->dev, "Subsys restart: ADSP active framer\n");
 			return 0;
 		}
+
+		/* The NGD can keep its logical address and lose these */
+		if (!readl_relaxed(ngd->base + NGD_INT_EN)) {
+			writel_relaxed(DEF_NGD_INT_MASK, ngd->base + NGD_INT_EN);
+			rx_msgq = readl_relaxed(ngd->base + NGD_RX_MSGQ_CFG);
+			writel_relaxed(rx_msgq | SLIM_RX_MSGQ_TIMEOUT_VAL,
+				       ngd->base + NGD_RX_MSGQ_CFG);
+		}
+
 		qcom_slim_ngd_setup(ctrl);
 		return 0;
 	}
