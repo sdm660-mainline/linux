@@ -37,6 +37,8 @@ struct bam_dma_config {
 };
 
 #if IS_ENABLED(CONFIG_QCOM_BAM_DMA)
+void bam_dma_poll(struct dma_chan *chan);
+
 int bam_dma_set_config(struct dma_device *dma_dev,
 		       const struct bam_dma_config *config);
 #else
@@ -44,6 +46,8 @@ int bam_dma_set_config(struct dma_device *dma_dev,
  * The engine is not built: provide stubs so that clients treating BAM
  * as an optional transport still compile and link.
  */
+static inline void bam_dma_poll(struct dma_chan *chan) { }
+
 static inline int bam_dma_set_config(struct dma_device *dma_dev,
 				     const struct bam_dma_config *config)
 {
