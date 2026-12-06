@@ -78,6 +78,8 @@ struct bam_dma_config {
 };
 
 #if IS_REACHABLE(CONFIG_QCOM_BAM_DMA)
+void bam_dma_poll(struct dma_chan *chan);
+
 int bam_dma_set_config(struct dma_device *dma_dev,
 		       const struct bam_dma_config *config);
 #else
@@ -88,6 +90,8 @@ int bam_dma_set_config(struct dma_device *dma_dev,
  * requires the engine at runtime must have CONFIG_QCOM_BAM_DMA=y;
  * otherwise the stubs report failure.
  */
+static inline void bam_dma_poll(struct dma_chan *chan) { }
+
 static inline int bam_dma_set_config(struct dma_device *dma_dev,
 				     const struct bam_dma_config *config)
 {
