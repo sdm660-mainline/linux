@@ -214,6 +214,15 @@
 	/* HCI Bluetooth */
 };
 
+&pm660_haptics {
+	qcom,actuator-type = <QCOM_HAPTICS_ACTUATOR_ERM>;
+	qcom,vmax-microvolt = <3000000>;
+	qcom,wave-play-rate-us = <6665>;
+	qcom,wave-shape = <QCOM_HAPTICS_WAVE_SHAPE_SQUARE>;
+
+	status = "okay";
+};
+
 &pm660l_lpg {
 	qcom,power-source = <1>;
 
