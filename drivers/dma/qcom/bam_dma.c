@@ -41,6 +41,7 @@
 #include <linux/of.h>
 #include <linux/platform_device.h>
 #include <linux/pm_runtime.h>
+
 #include <linux/scatterlist.h>
 #include <linux/slab.h>
 
@@ -421,6 +422,7 @@ struct bam_device {
 	u32 ee;
 	bool controlled_remotely;
 	bool powered_remotely;
+	struct bam_dma_config config;
 	u32 active_channels;
 
 	const struct reg_offset_data *layout;
@@ -468,16 +470,20 @@ static void bam_reset(struct bam_device *bdev)
 	/* make sure previous stores are visible before enabling BAM */
 	wmb();
 
+	if (bdev->config.ctrl_clr)
+		val &= ~bdev->config.ctrl_clr;
+
 	/* enable bam */
 	val |= BAM_EN;
 	writel_relaxed(val, bam_addr(bdev, 0, BAM_CTRL));
 
-	/* set descriptor threshold, start with 4 bytes */
-	writel_relaxed(DEFAULT_CNT_THRSHLD,
-			bam_addr(bdev, 0, BAM_DESC_CNT_TRSHLD));
+	/* set the descriptor count threshold */
+	writel_relaxed(bdev->config.desc_threshold ?: DEFAULT_CNT_THRSHLD,
+		       bam_addr(bdev, 0, BAM_DESC_CNT_TRSHLD));
 
-	/* Enable default set of h/w workarounds, ie all except BAM_FULL_PIPE */
-	writel_relaxed(BAM_CNFG_BITS_DEFAULT, bam_addr(bdev, 0, BAM_CNFG_BITS));
+	/* Enable the workaround bits the client configured */
+	writel_relaxed(bdev->config.cnfg_bits ?: BAM_CNFG_BITS_DEFAULT,
+			bam_addr(bdev, 0, BAM_CNFG_BITS));
 
 	/* enable irqs for errors */
 	writel_relaxed(BAM_ERROR_EN | BAM_HRESP_ERR_EN,
@@ -486,6 +492,49 @@ static void bam_reset(struct bam_device *bdev)
 	/* unmask global bam interrupt */
 	writel_relaxed(BAM_IRQ_MSK, bam_addr(bdev, 0, BAM_IRQ_SRCS_MSK_EE));
 }
+
+/**
+ * bam_dma_set_config() - configure a BAM instance at runtime
+ * @dma_dev:	the dma_device of the BAM instance to configure
+ * @config:	configuration values; zero fields keep the defaults
+ *
+ * A DMA client that needs a non-default hardware configuration calls this
+ * before queuing transfers.  The engine programs the registers as given
+ * and stays agnostic of which client it serves.  It is safe to call after
+ * the instance has already been reset; the values are re-applied.
+ */
+int bam_dma_set_config(struct dma_device *dma_dev,
+		       const struct bam_dma_config *config)
+{
+	struct bam_device *bdev = container_of(dma_dev, struct bam_device,
+					       common);
+	u32 val;
+	int ret;
+
+	if (config->desc_threshold > 0xffff ||
+	    config->event_threshold > 0xffff)
+		return -EINVAL;
+
+	ret = pm_runtime_resume_and_get(bdev->dev);
+	if (ret < 0)
+		return ret;
+
+	bdev->config = *config;
+
+	val = readl_relaxed(bam_addr(bdev, 0, BAM_CTRL));
+	val &= ~bdev->config.ctrl_clr;
+	writel_relaxed(val, bam_addr(bdev, 0, BAM_CTRL));
+
+	writel_relaxed(bdev->config.desc_threshold ?: DEFAULT_CNT_THRSHLD,
+		       bam_addr(bdev, 0, BAM_DESC_CNT_TRSHLD));
+	writel_relaxed(bdev->config.cnfg_bits ?: BAM_CNFG_BITS_DEFAULT,
+		       bam_addr(bdev, 0, BAM_CNFG_BITS));
+
+	pm_runtime_put_autosuspend(bdev->dev);
+
+	return 0;
+}
+EXPORT_SYMBOL_GPL(bam_dma_set_config);
 
 /**
  * bam_reset_channel - Reset individual BAM DMA channel
@@ -534,6 +583,12 @@ static void bam_chan_init_hw(struct bam_chan *bchan,
 			bam_addr(bdev, bchan->id, BAM_P_DESC_FIFO_ADDR));
 	writel_relaxed(BAM_FIFO_SIZE,
 			bam_addr(bdev, bchan->id, BAM_P_FIFO_SIZES));
+
+	/* Program the client-configured event threshold on each pipe */
+	if (bdev->config.event_threshold)
+		writel_relaxed(bdev->config.event_threshold,
+			       bam_addr(bdev, bchan->id,
+					BAM_P_EVNT_GEN_TRSHLD));
 
 	/* enable the per pipe interrupts, enable EOT, ERR, and INT irqs */
 	writel_relaxed(P_DEFAULT_IRQS_EN,
@@ -700,8 +755,17 @@ static struct dma_async_tx_descriptor *bam_prep_slave_sg(struct dma_chan *chan,
 	if (flags & DMA_PREP_FENCE)
 		async_desc->flags |= DESC_FLAG_NWD;
 
-	if (flags & DMA_PREP_INTERRUPT)
-		async_desc->flags |= DESC_FLAG_EOT;
+	if (flags & DMA_PREP_INTERRUPT) {
+		/*
+		 * A client may configure RX pipes to use an interrupt
+		 * descriptor instead of an end-of-transfer one; TX and
+		 * commands always use end-of-transfer.
+		 */
+		if (bdev->config.rx_int_desc && direction == DMA_DEV_TO_MEM)
+			async_desc->flags |= DESC_FLAG_INT;
+		else
+			async_desc->flags |= DESC_FLAG_EOT;
+	}
 
 	async_desc->num_desc = num_alloc;
 	async_desc->curr_desc = async_desc->desc;
@@ -1065,7 +1129,12 @@ static void bam_apply_new_config(struct bam_chan *bchan,
 	struct bam_device *bdev = bchan->bdev;
 	u32 maxburst;
 
-	if (!bdev->controlled_remotely) {
+	/*
+	 * The descriptor-count threshold is a global BAM setting.  A client
+	 * that fixed it at runtime via bam_dma_set_config() owns that value,
+	 * so do not let the per-channel slave maxburst overwrite it.
+	 */
+	if (!bdev->controlled_remotely && !bdev->config.desc_threshold) {
 		if (dir == DMA_DEV_TO_MEM)
 			maxburst = bchan->slave.src_maxburst;
 		else
