@@ -80,9 +80,18 @@ struct bam_dma_config {
 	bool rx_int_desc;	/* RX pipes use interrupt descriptors, not EOT */
 };
 
-/* Configuration is passed through dmaengine_slave_config()
- * peripheral_config, so no exported API is needed here.
+#if IS_REACHABLE(CONFIG_QCOM_BAM_DMA)
+void bam_dma_poll(struct dma_chan *chan);
+#else
+/*
+ * The engine is not built, or is a module that built-in code cannot
+ * link against.  This void stub is intentionally silent (unlike
+ * a returning API, there is nothing to report): a channel cannot
+ * have been allocated without the engine, so poll is only ever
+ * called on a live channel when the engine is loaded.
  */
+static inline void bam_dma_poll(struct dma_chan *chan) { }
+#endif
 
 /*
  * This data type corresponds to the native Command Element
