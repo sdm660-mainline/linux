@@ -10,6 +10,91 @@
 #include <linux/bits.h>
 #include <linux/dmaengine.h>
 
+struct dma_chan;
+struct dma_device;
+
+/*
+ * BAM_CTRL workaround bits, for clients that configure a BAM instance at
+ * runtime via bam_dma_set_config().
+ */
+#define BAM_DMA_CTRL_LOCAL_CLK_GATING	   (BIT(17) | BIT(18))
+#define BAM_DMA_CTRL_CACHE_MISS_ERR_RESP	   BIT(19)
+#define BAM_DMA_CTRL_MESS_ONLY_CANCEL_WB	   BIT(20)
+
+/*
+ * BAM_CNFG_BITS workaround bits, for clients that configure a BAM
+ * instance at runtime via bam_dma_set_config().
+ */
+#define BAM_PIPE_CNFG		BIT(2)
+#define BAM_FULL_PIPE		BIT(11)
+#define BAM_NO_EXT_P_RST	BIT(12)
+#define BAM_IBC_DISABLE		BIT(13)
+#define BAM_SB_CLK_REQ		BIT(14)
+#define BAM_PSM_CSW_REQ		BIT(15)
+#define BAM_PSM_P_RES		BIT(16)
+#define BAM_AU_P_RES		BIT(17)
+#define BAM_SI_P_RES		BIT(18)
+#define BAM_WB_P_RES		BIT(19)
+#define BAM_WB_BLK_CSW		BIT(20)
+#define BAM_WB_CSW_ACK_IDL	BIT(21)
+#define BAM_WB_RETR_SVPNT	BIT(22)
+#define BAM_WB_DSC_AVL_P_RST	BIT(23)
+#define BAM_REG_P_EN		BIT(24)
+#define BAM_PSM_P_HD_DATA	BIT(25)
+#define BAM_AU_ACCUMED		BIT(26)
+#define BAM_CMD_ENABLE		BIT(27)
+
+#define BAM_CNFG_BITS_DEFAULT	(BAM_PIPE_CNFG |	\
+				 BAM_NO_EXT_P_RST |	\
+				 BAM_IBC_DISABLE |	\
+				 BAM_SB_CLK_REQ |	\
+				 BAM_PSM_CSW_REQ |	\
+				 BAM_PSM_P_RES |	\
+				 BAM_AU_P_RES |		\
+				 BAM_SI_P_RES |		\
+				 BAM_WB_P_RES |		\
+				 BAM_WB_BLK_CSW |	\
+				 BAM_WB_CSW_ACK_IDL |	\
+				 BAM_WB_RETR_SVPNT |	\
+				 BAM_WB_DSC_AVL_P_RST |	\
+				 BAM_REG_P_EN |		\
+				 BAM_PSM_P_HD_DATA |	\
+				 BAM_AU_ACCUMED |	\
+				 BAM_CMD_ENABLE)
+
+/*
+ * Runtime configuration for a BAM instance.  A DMA client that needs a
+ * non-default hardware configuration fills this in and hands it to
+ * bam_dma_set_config() before queuing transfers; the engine applies the
+ * values as given and stays agnostic of which client it serves.  Fields
+ * left at zero keep the engine or hardware defaults.
+ */
+struct bam_dma_config {
+	u32 ctrl_clr;		/* BAM_DMA_CTRL_* workaround bits to clear */
+	u32 cnfg_bits;		/* BAM_CNFG_BITS value (0 = engine default) */
+	u32 desc_threshold;	/* BAM_DESC_CNT_TRSHLD (0 = engine default) */
+	u32 event_threshold;	/* per-pipe BAM_P_EVNT_GEN_TRSHLD (0 = hw default) */
+	bool rx_int_desc;	/* RX pipes use interrupt descriptors, not EOT */
+};
+
+#if IS_REACHABLE(CONFIG_QCOM_BAM_DMA)
+int bam_dma_set_config(struct dma_device *dma_dev,
+		       const struct bam_dma_config *config);
+#else
+/*
+ * The engine is not built, or is a module that built-in code cannot
+ * link against: provide stubs so that clients treating BAM as an
+ * optional transport still compile and link.  A built-in client that
+ * requires the engine at runtime must have CONFIG_QCOM_BAM_DMA=y;
+ * otherwise the stubs report failure.
+ */
+static inline int bam_dma_set_config(struct dma_device *dma_dev,
+				     const struct bam_dma_config *config)
+{
+	return -EOPNOTSUPP;
+}
+#endif
+
 /*
  * This data type corresponds to the native Command Element
  * supported by BAM DMA Engine.
