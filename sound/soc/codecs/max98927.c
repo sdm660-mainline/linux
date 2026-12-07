@@ -603,12 +603,16 @@ static const struct snd_kcontrol_new max98927_snd_controls[] = {
 		   MAX98927_BROWNOUT_DSP_SHIFT, 1, 0),
 	SOC_SINGLE("Ramp Switch", MAX98927_R0037_AMP_DSP_CFG,
 		   MAX98927_AMP_DSP_CFG_RMP_SHIFT, 1, 0),
-	SOC_SINGLE("DRE Switch", MAX98927_R0039_DRE_CTRL, MAX98927_DRE_EN_SHIFT,
-		   1, 0),
 	SOC_SINGLE("Volume Location Switch", MAX98927_R0036_AMP_VOL_CTRL,
 		   MAX98927_AMP_VOL_SEL_SHIFT, 1, 0),
 	SOC_ENUM("Boost Output Voltage", max98927_boost_voltage),
 	SOC_ENUM("Current Limit", max98927_current_limit),
+};
+
+/* The MAX98937 has no DRE control register */
+static const struct snd_kcontrol_new max98927_dre_controls[] = {
+	SOC_SINGLE("DRE Switch", MAX98927_R0039_DRE_CTRL, MAX98927_DRE_EN_SHIFT,
+		   1, 0),
 };
 
 static const struct snd_soc_dapm_route max98927_audio_map[] = {
@@ -648,8 +652,17 @@ static struct snd_soc_dai_driver max98927_dai[] = {
 static int max98927_probe(struct snd_soc_component *component)
 {
 	struct max98927_priv *max98927 = snd_soc_component_get_drvdata(component);
+	int ret;
 
 	max98927->component = component;
+
+	if (max98927->type == MAX98927) {
+		ret = snd_soc_add_component_controls(component,
+						     max98927_dre_controls,
+						     ARRAY_SIZE(max98927_dre_controls));
+		if (ret)
+			return ret;
+	}
 
 	/* Software Reset */
 	regmap_write(max98927->regmap, MAX98927_R0100_SOFT_RESET,
