@@ -92,4 +92,5 @@ bam_prep_ce(struct bam_cmd_element *bam_ce, u32 addr,
  * reserves space for controller-specific preparation flags.
  */
 #define BAM_DMA_PREP_CMD	DMA_PREP_VENDOR
+#define BAM_DMA_PREP_IMM_CMD	(DMA_PREP_VENDOR << 1)
 #endif
