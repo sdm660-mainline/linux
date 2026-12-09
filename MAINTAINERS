@@ -23038,6 +23038,13 @@ F:	Documentation/devicetree/bindings/misc/qcom,fastrpc.yaml
 F:	drivers/misc/fastrpc.c
 F:	include/uapi/misc/fastrpc.h
 
+QUALCOMM GEN3 FUEL GAUGE DRIVER
+M:	David Heidelberg <david@ixit.cz>
+L:	linux-arm-msm@vger.kernel.org
+L:	linux-pm@vger.kernel.org
+S:	Maintained
+F:	Documentation/devicetree/bindings/power/supply/qcom,pmi8998-fg.yaml
+
 QUALCOMM HAMOA EMBEDDED CONTROLLER DRIVER
 M:	Anvesh Jain P <anvesh.p@oss.qualcomm.com>
 M:	Sibi Sankar <sibi.sankar@oss.qualcomm.com>
