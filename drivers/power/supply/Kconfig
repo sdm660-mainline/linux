@@ -1196,6 +1196,20 @@ config CHARGER_QCOM_SMB1351
 	  This driver can also be built as a module. If so, the module will
 	  be called qcom_smb1351.
 
+config BATTERY_QCOM_FG_GEN3
+	tristate "Qualcomm Gen3 PMIC fuel gauge driver"
+	depends on MFD_SPMI_PMIC
+	depends on IIO
+	help
+	  Say Y or M here to enable the Qualcomm 3rd generation SPMI PMIC
+	  fuel gauge driver for PMI8998 and PM660 PMICs. This driver provides
+	  battery state of charge, voltage, current, temperature, OCV,
+	  resistance, charge counter, and cycle count reporting via the
+	  power supply subsystem.
+
+	  To compile this driver as a module, choose M here: the module will
+	  be called qcom_fg_gen3.
+
 config FUEL_GAUGE_MM8013
 	tristate "Mitsumi MM8013 fuel gauge driver"
 	depends on I2C
