@@ -23044,6 +23044,7 @@ L:	linux-arm-msm@vger.kernel.org
 L:	linux-pm@vger.kernel.org
 S:	Maintained
 F:	Documentation/devicetree/bindings/power/supply/qcom,pmi8998-fg.yaml
+F:	drivers/power/supply/qcom_fg_gen3.c
 
 QUALCOMM HAMOA EMBEDDED CONTROLLER DRIVER
 M:	Anvesh Jain P <anvesh.p@oss.qualcomm.com>
