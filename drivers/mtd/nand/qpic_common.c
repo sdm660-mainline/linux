@@ -279,7 +279,7 @@ int qcom_prep_bam_dma_desc_cmd(struct qcom_nand_controller *nandc, bool read,
 
 		if (flags & NAND_BAM_NWD) {
 			ret = qcom_prepare_bam_async_desc(nandc, nandc->cmd_chan,
-							  DMA_PREP_FENCE | DMA_PREP_CMD);
+							  DMA_PREP_FENCE | BAM_DMA_PREP_CMD);
 			if (ret)
 				return ret;
 		}
@@ -574,7 +574,7 @@ int qcom_submit_descs(struct qcom_nand_controller *nandc)
 
 		if (bam_txn->cmd_sgl_pos > bam_txn->cmd_sgl_start) {
 			ret = qcom_prepare_bam_async_desc(nandc, nandc->cmd_chan,
-							  DMA_PREP_CMD);
+							  BAM_DMA_PREP_CMD);
 			if (ret)
 				goto err_unmap_free_desc;
 		}
