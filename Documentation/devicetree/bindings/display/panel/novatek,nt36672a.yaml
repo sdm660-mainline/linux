@@ -22,6 +22,7 @@ properties:
   compatible:
     items:
       - enum:
+          - lenovo,sprout-tianma-nt36672a
           - shenchao,fhdplus-video
           - tianma,fhd-video
           - tianma,tl060fvxs16-00

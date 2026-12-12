@@ -96,6 +96,21 @@
 		};
 	};
 
+	/*
+	 * PM660L LCDB, the panel's positive and negative bias. Linux has no
+	 * driver for it yet; the bootloader turns it on at +/-5.4 V for the
+	 * splash screen and leaves it on.
+	 */
+	lcdb: lcdb-regulator {
+		compatible = "regulator-fixed";
+		regulator-name = "lcdb";
+		regulator-min-microvolt = <5400000>;
+		regulator-max-microvolt = <5400000>;
+
+		regulator-always-on;
+		regulator-boot-on;
+	};
+
 	reserved-memory {
 		#address-cells = <2>;
 		#size-cells = <2>;
@@ -130,6 +145,53 @@
 };
 
 &blsp1_uart2 {
+	status = "okay";
+};
+
+&mdss {
+	status = "okay";
+};
+
+&mdss_dsi0 {
+	#address-cells = <1>;
+	#size-cells = <0>;
+
+	vdd-supply = <&vreg_l1b_0p925>;
+	vdda-supply = <&vreg_l1a_1p225>;
+
+	status = "okay";
+
+	panel@0 {
+		compatible = "lenovo,sprout-tianma-nt36672a", "novatek,nt36672a";
+		reg = <0>;
+
+		reset-gpios = <&tlmm 53 GPIO_ACTIVE_LOW>;
+
+		vddio-supply = <&vreg_l11a_1p8>;
+		vddpos-supply = <&lcdb>;
+		vddneg-supply = <&lcdb>;
+
+		backlight = <&pm660l_wled>;
+
+		pinctrl-0 = <&mdss_dsi_active>, <&mdss_te_active>;
+		pinctrl-names = "default";
+
+		port {
+			panel_in: endpoint {
+				remote-endpoint = <&mdss_dsi0_out>;
+			};
+		};
+	};
+};
+
+&mdss_dsi0_out {
+	data-lanes = <0 1 2 3>;
+	remote-endpoint = <&panel_in>;
+};
+
+&mdss_dsi0_phy {
+	vcca-supply = <&vreg_l1b_0p925>;
+
 	status = "okay";
 };
 
@@ -489,6 +551,20 @@
 
 &tlmm {
 	gpio-reserved-ranges = <8 4>;
+
+	mdss_dsi_active: mdss-dsi-active-state {
+		pins = "gpio53";
+		function = "gpio";
+		drive-strength = <8>;
+		bias-disable;
+	};
+
+	mdss_te_active: mdss-te-active-state {
+		pins = "gpio59";
+		function = "mdp_vsync";
+		drive-strength = <2>;
+		bias-pull-down;
+	};
 };
 
 &usb3 {
