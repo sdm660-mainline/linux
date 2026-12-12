@@ -1192,6 +1192,19 @@ static enum dma_status bam_tx_status(struct dma_chan *chan, dma_cookie_t cookie,
 	return ret;
 }
 
+/*
+ * The dmaengine core guarantees that dmaengine_terminate_sync() does not
+ * return until the channel's completion callbacks have finished running.
+ * virt-dma runs those callbacks in the channel's tasklet, so synchronize
+ * it here.
+ */
+static void bam_dma_synchronize(struct dma_chan *chan)
+{
+	struct bam_chan *bchan = to_bam_chan(chan);
+
+	vchan_synchronize(&bchan->vc);
+}
+
 /**
  * bam_apply_new_config
  * @bchan: bam dma channel
@@ -1561,6 +1574,7 @@ static int bam_dma_probe(struct platform_device *pdev)
 	bdev->common.device_terminate_all = bam_dma_terminate_all;
 	bdev->common.device_issue_pending = bam_issue_pending;
 	bdev->common.device_tx_status = bam_tx_status;
+	bdev->common.device_synchronize = bam_dma_synchronize;
 	bdev->common.dev = bdev->dev;
 
 	ret = dma_async_device_register(&bdev->common);
