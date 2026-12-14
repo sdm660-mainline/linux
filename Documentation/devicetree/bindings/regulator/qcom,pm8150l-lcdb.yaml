@@ -10,16 +10,22 @@ maintainers:
   - Dmitry Baryshkov <dmitry.baryshkov@oss.qualcomm.com>
 
 description:
-  LCDB is the LCD panel bias supply found on Qualcomm PMICs such as PMI632,
-  PM6150L and PM8150L. It consists of a boost converter feeding an LDO, which
-  provides the positive bias rail, and an inverting charge pump (NCP), which
-  provides the negative one. Both rails are switched together by a single
-  module enable.
+  LCDB is the LCD panel bias supply found on Qualcomm PMICs such as PM660L,
+  PMI632, PM6150L and PM8150L. It consists of a boost converter feeding an
+  LDO, which provides the positive bias rail, and an inverting charge pump
+  (NCP), which provides the negative one. Both rails are switched together by
+  a single module enable.
+
+  PM660L uses the first generation of the LCDB block, whose boost converter is
+  programmed in 50 mV steps. The newer PMICs use 25 mV steps and are not
+  register compatible with it.
 
 properties:
   compatible:
     oneOf:
-      - const: qcom,pm8150l-lcdb
+      - enum:
+          - qcom,pm660l-lcdb
+          - qcom,pm8150l-lcdb
       - items:
           - enum:
               - qcom,pm6150l-lcdb
