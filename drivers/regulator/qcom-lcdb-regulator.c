@@ -16,6 +16,7 @@
 #include <linux/regmap.h>
 #include <linux/regulator/driver.h>
 #include <linux/regulator/of_regulator.h>
+#include <soc/qcom/qcom-spmi-pmic.h>
 
 #define LCDB_INT_RT_STS			0x10
 #define  LCDB_VREG_OK_RT_STS		BIT(0)
@@ -23,12 +24,16 @@
 
 #define LCDB_BST_OUTPUT_VOLTAGE		0x41
 #define  LCDB_BST_OUTPUT_VOLTAGE_MASK	GENMASK(5, 0)
+#define  LCDB_BST_OUTPUT_VOLTAGE_MASK_V1	GENMASK(4, 0)
 
 #define LCDB_MODULE_RDY			0x45
 #define  LCDB_MODULE_RDY_BIT		BIT(7)
 
 #define LCDB_ENABLE_CTL1		0x46
 #define  LCDB_MODULE_EN			BIT(7)
+
+#define LCDB_MISC_CTL			0x60
+#define  LCDB_MISC_DIS_SCP		BIT(0)
 
 #define LCDB_LDO_OUTPUT_VOLTAGE		0x71
 #define LCDB_LDO_FORCE_PD_CTL		0x79
@@ -48,8 +53,11 @@
 
 #define LCDB_BST_MIN_UV			4700000
 #define LCDB_BST_MAX_UV			6275000
+#define LCDB_BST_MAX_V1_UV		6250000
 #define LCDB_BST_STEP_UV		25000
+#define LCDB_BST_STEP_V1_UV		50000
 #define LCDB_BST_HEADROOM_UV		150000
+#define LCDB_BST_HEADROOM_V1_UV		200000
 
 #define LCDB_RAMP_START_UV		4500000
 #define LCDB_RAMP_STEP_UV		500000
@@ -66,10 +74,49 @@ enum {
 	LCDB_NUM_RAILS,
 };
 
+/* PM660L v2.0 fixed the NCP power-on issue */
+#define PM660L_V2P0_MAJOR		2
+
+struct qcom_lcdb_cfg {
+	unsigned int bst_step_uv;
+	unsigned int bst_max_uv;
+	unsigned int bst_headroom_uv;
+	unsigned int bst_sel_mask;
+	bool enable_wa;
+	bool ldo_force_pd;
+};
+
+/*
+ * The first generation of the LCDB block, found on PM660L, programs the
+ * boost converter with 50 mV steps and a 200 mV headroom. It also lacks
+ * the LDO force pull-down and needs a workaround around the module enable.
+ */
+static const struct qcom_lcdb_cfg qcom_lcdb_pm660l_cfg = {
+	.bst_step_uv		= LCDB_BST_STEP_V1_UV,
+	.bst_max_uv		= LCDB_BST_MAX_V1_UV,
+	.bst_headroom_uv	= LCDB_BST_HEADROOM_V1_UV,
+	.bst_sel_mask		= LCDB_BST_OUTPUT_VOLTAGE_MASK_V1,
+	.enable_wa		= true,
+};
+
+/*
+ * The newer blocks found on PMI632, PM6150L and PM8150L use 25 mV steps,
+ * a 150 mV headroom and support the LDO force pull-down.
+ */
+static const struct qcom_lcdb_cfg qcom_lcdb_pm8150l_cfg = {
+	.bst_step_uv		= LCDB_BST_STEP_UV,
+	.bst_max_uv		= LCDB_BST_MAX_UV,
+	.bst_headroom_uv	= LCDB_BST_HEADROOM_UV,
+	.bst_sel_mask		= LCDB_BST_OUTPUT_VOLTAGE_MASK,
+	.ldo_force_pd		= true,
+};
+
 struct qcom_lcdb {
 	struct device *dev;
 	struct regmap *regmap;
 	u32 base;
+	const struct qcom_lcdb_cfg *cfg;
+	const struct qcom_spmi_pmic *pmic;
 
 	struct mutex lock;
 	struct regulator_dev *rdev[LCDB_NUM_RAILS];
@@ -77,6 +124,7 @@ struct qcom_lcdb {
 	unsigned int enabled_mask;
 	ktime_t off_time;
 
+	bool ncp_scp_wa;
 	bool sc_disabled;
 	int sc_count;
 	ktime_t sc_time;
@@ -109,20 +157,21 @@ static int qcom_lcdb_write_voltages(struct qcom_lcdb *lcdb, int ldo_uV, int ncp_
 	unsigned int bst_sel, cur_sel;
 	int bst_uV, ret, i;
 
-	bst_uV = clamp(max(ldo_uV, ncp_uV) + LCDB_BST_HEADROOM_UV,
-		       LCDB_BST_MIN_UV, LCDB_BST_MAX_UV);
-	bst_sel = DIV_ROUND_UP(bst_uV - LCDB_BST_MIN_UV, LCDB_BST_STEP_UV);
+	bst_uV = clamp(max(ldo_uV, ncp_uV) + lcdb->cfg->bst_headroom_uv,
+		       LCDB_BST_MIN_UV, lcdb->cfg->bst_max_uv);
+	bst_sel = DIV_ROUND_UP(bst_uV - LCDB_BST_MIN_UV,
+			       lcdb->cfg->bst_step_uv);
 
 	ret = regmap_read(lcdb->regmap, lcdb->base + LCDB_BST_OUTPUT_VOLTAGE, &cur_sel);
 	if (ret)
 		return ret;
-	cur_sel &= LCDB_BST_OUTPUT_VOLTAGE_MASK;
+	cur_sel &= lcdb->cfg->bst_sel_mask;
 
 	/* The boost has to stay above both outputs while they are changing */
 	if (bst_sel > cur_sel) {
 		ret = regmap_update_bits(lcdb->regmap,
 					 lcdb->base + LCDB_BST_OUTPUT_VOLTAGE,
-					 LCDB_BST_OUTPUT_VOLTAGE_MASK, bst_sel);
+					 lcdb->cfg->bst_sel_mask, bst_sel);
 		if (ret)
 			return ret;
 	}
@@ -139,7 +188,7 @@ static int qcom_lcdb_write_voltages(struct qcom_lcdb *lcdb, int ldo_uV, int ncp_
 	if (bst_sel < cur_sel)
 		ret = regmap_update_bits(lcdb->regmap,
 					 lcdb->base + LCDB_BST_OUTPUT_VOLTAGE,
-					 LCDB_BST_OUTPUT_VOLTAGE_MASK, bst_sel);
+					 lcdb->cfg->bst_sel_mask, bst_sel);
 
 	return ret;
 }
@@ -156,20 +205,74 @@ static int qcom_lcdb_module_disable(struct qcom_lcdb *lcdb)
 	int ret, pd_ret;
 
 	/* Force the LDO pull-down to discharge the output quickly */
-	ret = regmap_write(lcdb->regmap, lcdb->base + LCDB_LDO_FORCE_PD_CTL,
-			   LCDB_LDO_FORCE_PD_EN | LCDB_LDO_FORCE_PD_MODE);
+	if (lcdb->cfg->ldo_force_pd) {
+		ret = regmap_write(lcdb->regmap,
+				   lcdb->base + LCDB_LDO_FORCE_PD_CTL,
+				   LCDB_LDO_FORCE_PD_EN | LCDB_LDO_FORCE_PD_MODE);
+		if (ret)
+			return ret;
+	}
+
+	ret = regmap_write(lcdb->regmap, lcdb->base + LCDB_ENABLE_CTL1, 0);
+	if (!ret)
+		lcdb->off_time = ktime_get();
+
+	if (lcdb->cfg->ldo_force_pd) {
+		if (!ret)
+			usleep_range(10000, 11000);
+
+		pd_ret = regmap_write(lcdb->regmap,
+				      lcdb->base + LCDB_LDO_FORCE_PD_CTL, 0);
+		if (!ret)
+			ret = pd_ret;
+	}
+
+	return ret;
+}
+
+static int qcom_lcdb_enable_wa(struct qcom_lcdb *lcdb)
+{
+	int ret;
+
+	/*
+	 * Toggle the module enable to make sure that the NCP starts when the
+	 * module is enabled afterwards.
+	 */
+	ret = regmap_write(lcdb->regmap, lcdb->base + LCDB_ENABLE_CTL1,
+			   LCDB_MODULE_EN);
 	if (ret)
 		return ret;
 
 	ret = regmap_write(lcdb->regmap, lcdb->base + LCDB_ENABLE_CTL1, 0);
-	if (!ret) {
-		lcdb->off_time = ktime_get();
-		usleep_range(10000, 11000);
-	}
+	if (ret)
+		return ret;
 
-	pd_ret = regmap_write(lcdb->regmap, lcdb->base + LCDB_LDO_FORCE_PD_CTL, 0);
+	if (!lcdb->ncp_scp_wa)
+		return 0;
 
-	return ret ?: pd_ret;
+	/* Wait for the boost output (MID pin) to return to 0V */
+	usleep_range(10000, 11000);
+
+	/*
+	 * An invalid short circuit state can prevent the NCP from starting,
+	 * toggle the short circuit protection to clear it.
+	 */
+	ret = regmap_update_bits(lcdb->regmap, lcdb->base + LCDB_MISC_CTL,
+				 LCDB_MISC_DIS_SCP, LCDB_MISC_DIS_SCP);
+	if (ret)
+		return ret;
+
+	usleep_range(1000, 1100);
+
+	ret = regmap_update_bits(lcdb->regmap, lcdb->base + LCDB_MISC_CTL,
+				 LCDB_MISC_DIS_SCP, 0);
+	if (ret)
+		return ret;
+
+	/* Wait for the short circuit protection to be re-enabled */
+	usleep_range(1000, 1100);
+
+	return 0;
 }
 
 static int qcom_lcdb_module_enable(struct qcom_lcdb *lcdb)
@@ -189,6 +292,12 @@ static int qcom_lcdb_module_enable(struct qcom_lcdb *lcdb)
 	ret = qcom_lcdb_write_limited(lcdb, uV);
 	if (ret)
 		return ret;
+
+	if (lcdb->cfg->enable_wa) {
+		ret = qcom_lcdb_enable_wa(lcdb);
+		if (ret)
+			return ret;
+	}
 
 	ret = regmap_write(lcdb->regmap, lcdb->base + LCDB_ENABLE_CTL1,
 			   LCDB_MODULE_EN);
@@ -447,6 +556,24 @@ static int qcom_lcdb_probe(struct platform_device *pdev)
 	if (ret)
 		return dev_err_probe(dev, ret, "failed to get the base address\n");
 
+	lcdb->cfg = device_get_match_data(dev);
+	if (!lcdb->cfg)
+		return dev_err_probe(dev, -EINVAL, "failed to get device configuration\n");
+
+	if (lcdb->cfg->enable_wa) {
+		lcdb->pmic = qcom_pmic_get(dev);
+		if (IS_ERR(lcdb->pmic))
+			return dev_err_probe(dev, PTR_ERR(lcdb->pmic),
+					     "failed to get the PMIC revision\n");
+
+		/*
+		 * PM660L v1.x can not use the short circuit interrupt because
+		 * the NCP power-on issue would make it disable the module.
+		 */
+		lcdb->ncp_scp_wa = lcdb->pmic->subtype == PM660L_SUBTYPE &&
+				   lcdb->pmic->major < PM660L_V2P0_MAJOR;
+	}
+
 	ret = devm_mutex_init(dev, &lcdb->lock);
 	if (ret)
 		return ret;
@@ -467,6 +594,11 @@ static int qcom_lcdb_probe(struct platform_device *pdev)
 					     qcom_lcdb_descs[i].name);
 	}
 
+	if (lcdb->ncp_scp_wa) {
+		dev_dbg(dev, "short circuit interrupt not used on this PMIC revision\n");
+		return 0;
+	}
+
 	irq = platform_get_irq(pdev, 0);
 	if (irq < 0)
 		return irq;
@@ -476,7 +608,8 @@ static int qcom_lcdb_probe(struct platform_device *pdev)
 }
 
 static const struct of_device_id qcom_lcdb_match[] = {
-	{ .compatible = "qcom,pm8150l-lcdb" },
+	{ .compatible = "qcom,pm660l-lcdb", .data = &qcom_lcdb_pm660l_cfg },
+	{ .compatible = "qcom,pm8150l-lcdb", .data = &qcom_lcdb_pm8150l_cfg },
 	{ }
 };
 MODULE_DEVICE_TABLE(of, qcom_lcdb_match);
