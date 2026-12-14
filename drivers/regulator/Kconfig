@@ -1918,10 +1918,10 @@ config REGULATOR_QCOM_LABIBB
 
 config REGULATOR_QCOM_LCDB
 	tristate "Qualcomm LCDB regulator support"
-	depends on SPMI || COMPILE_TEST
+	depends on MFD_SPMI_PMIC
 	help
 	  This driver supports the LCDB (LCD bias) block found on Qualcomm
-	  PMICs such as PMI632, PM6150L and PM8150L. It provides the positive
-	  (LDO) and negative (NCP) bias rails for LCD panels.
+	  PMICs such as PM660L, PMI632, PM6150L and PM8150L. It provides the
+	  positive (LDO) and negative (NCP) bias rails for LCD panels.
 
 endif
