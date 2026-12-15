@@ -120,6 +120,8 @@
 
 		backlight = <&i2c_backlight>;
 		avdd-supply = <&lcd_pwr>;
+		havdd-supply = <&lcd_pwr>;
+		vdd-supply = <&lcd_pwr>;
 		reset-gpios = <&tlmm 62 GPIO_ACTIVE_LOW>;
 
 		pinctrl-names = "default";
