@@ -87,6 +87,25 @@
 			status = "disabled";
 		};
 
+		pm660l_lcdb: regulator@ec00 {
+			compatible = "qcom,pm660l-lcdb";
+			reg = <0xec00>;
+			interrupts = <0x3 0xec 0x1 IRQ_TYPE_EDGE_RISING>;
+
+			status = "disabled";
+
+			/*
+			 * Supported range for LCDB is 4..6V, but each board
+			 * is expected to tighten this range to single voltage,
+			 * usually phone LCD panels expect 5.4V or 5.5V.
+			 */
+			pm660l_lcdb_ldo: ldo {
+			};
+
+			pm660l_lcdb_ncp: ncp {
+			};
+		};
+
 		pm660l_codec: audio-codec@f000 {
 			compatible = "qcom,pm8916-wcd-analog-codec";
 			reg = <0xf000>;
