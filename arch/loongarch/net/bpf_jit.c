@@ -121,15 +121,20 @@ static void prepare_bpf_tail_call_cnt(struct jit_ctx *ctx, int *store_offset)
  *                            +-------------------------+
  *                            |           tcc_ptr       |
  *                            +-------------------------+
- *                            |           arena         |
- *                            |         (optional)      |
+ *                            |   $s6 (arena/exception) |
+ *                            |        (optional)       |
+ *                            +-------------------------+
+ *                            |           $s7           |
+ *                            +-------------------------+
+ *                            |           $s8           |
+ *                            |   (exception, optional) |
  *                            +-------------------------+ <--BPF_REG_FP
  *                            |  prog->aux->stack_depth |
  *                            |        (optional)       |
  * current $sp -------------> +-------------------------+
  *                                        low
  *
- * The area from $ra down to the optional arena slot is allocated on its own
+ * The area from $ra down to the optional $s8 slot is allocated on its own
  * and addressed with small offsets from $sp or $fp. The BPF stack below
  * it can be up to MAX_BPF_STACK_JIT bytes plus the may_goto slots, which
  * do not fit the 12-bit immediate of addi.d, ld.d and st.d.
@@ -138,9 +143,21 @@ static int jit_save_area_size(const struct jit_ctx *ctx)
 {
 	/* To store ra, fp, s0-s5, tcc and tcc_ptr */
 	int size = sizeof(long) * 10;
+	const struct bpf_prog *prog = ctx->prog;
+	/*
+	 * Exception boundary and callback programs must agree on the frame
+	 * layout: the callback reuses the boundary's frame to restore its
+	 * callee-saved registers, so the s6, s7 and s8 slots are always
+	 * reserved for them.
+	 */
+	const bool is_exception_prog = prog->aux->exception_boundary || prog->aux->exception_cb;
 
-	if (ctx->arena_vm_start)
+	if (ctx->arena_vm_start || is_exception_prog)
 		size += sizeof(long);
+
+	/* To store s7 and s8 */
+	if (is_exception_prog)
+		size += sizeof(long) * 2;
 
 	return round_up(size, 16);
 }
@@ -150,6 +167,7 @@ static void build_prologue(struct jit_ctx *ctx)
 	int i, save_size, store_offset, bpf_stack_adjust;
 	const struct bpf_prog *prog = ctx->prog;
 	const bool is_main_prog = !bpf_is_subprog(prog);
+	const bool is_exception_prog = prog->aux->exception_boundary || prog->aux->exception_cb;
 
 	bpf_stack_adjust = round_up(ctx->prog->aux->stack_depth, 16);
 	save_size = jit_save_area_size(ctx);
@@ -171,6 +189,19 @@ static void build_prologue(struct jit_ctx *ctx)
 	 */
 	if (is_main_prog)
 		emit_insn(ctx, addid, REG_TCC, LOONGARCH_GPR_ZERO, 0);
+
+	if (prog->aux->exception_cb) {
+		/*
+		 * The exception callback receives the boundary program's frame
+		 * pointer as its third argument (a2). Reuse that frame so the
+		 * (FP-anchored) epilogue restores the boundary's callee-saved
+		 * registers and returns to the boundary's caller. The boundary
+		 * already saved them, so nothing is pushed here.
+		 */
+		move_reg(ctx, LOONGARCH_GPR_FP, LOONGARCH_GPR_A2);
+		emit_insn(ctx, addid, LOONGARCH_GPR_SP, LOONGARCH_GPR_FP, -save_size);
+		goto setup_bpf_fp;
+	}
 
 	emit_insn(ctx, addid, LOONGARCH_GPR_SP, LOONGARCH_GPR_SP, -save_size);
 
@@ -200,13 +231,28 @@ static void build_prologue(struct jit_ctx *ctx)
 
 	prepare_bpf_tail_call_cnt(ctx, &store_offset);
 
-	if (ctx->arena_vm_start) {
+	if (ctx->arena_vm_start || is_exception_prog) {
 		store_offset -= sizeof(long);
 		emit_insn(ctx, std, REG_ARENA, LOONGARCH_GPR_SP, store_offset);
 	}
 
+	/*
+	 * bpf_throw() does not return, so the C functions it unwinds never
+	 * restore the callee-saved registers they use. The JIT does not use
+	 * s7 and s8, but save them here too, so the exception callback can
+	 * restore all of them before returning to the boundary's caller.
+	 */
+	if (is_exception_prog) {
+		store_offset -= sizeof(long);
+		emit_insn(ctx, std, LOONGARCH_GPR_S7, LOONGARCH_GPR_SP, store_offset);
+
+		store_offset -= sizeof(long);
+		emit_insn(ctx, std, LOONGARCH_GPR_S8, LOONGARCH_GPR_SP, store_offset);
+	}
+
 	emit_insn(ctx, addid, LOONGARCH_GPR_FP, LOONGARCH_GPR_SP, save_size);
 
+setup_bpf_fp:
 	ctx->stack_size = save_size;
 
 	if (ctx->priv_sp_used) {
@@ -242,6 +288,8 @@ static void __build_epilogue(struct jit_ctx *ctx, bool is_tail_call)
 {
 	int load_offset;
 	int save_size = jit_save_area_size(ctx);
+	const struct bpf_prog *prog = ctx->prog;
+	const bool is_exception_prog = prog->aux->exception_boundary || prog->aux->exception_cb;
 
 	/*
 	 * Release the BPF stack, if it is on the kernel stack, by deriving
@@ -282,9 +330,17 @@ static void __build_epilogue(struct jit_ctx *ctx, bool is_tail_call)
 	/* Skip the unused local 'tcc_ptr' slot to align with arena */
 	load_offset -= sizeof(long);
 
-	if (ctx->arena_vm_start) {
+	if (ctx->arena_vm_start || is_exception_prog) {
 		load_offset -= sizeof(long);
 		emit_insn(ctx, ldd, REG_ARENA, LOONGARCH_GPR_SP, load_offset);
+	}
+
+	if (is_exception_prog) {
+		load_offset -= sizeof(long);
+		emit_insn(ctx, ldd, LOONGARCH_GPR_S7, LOONGARCH_GPR_SP, load_offset);
+
+		load_offset -= sizeof(long);
+		emit_insn(ctx, ldd, LOONGARCH_GPR_S8, LOONGARCH_GPR_SP, load_offset);
 	}
 
 	emit_insn(ctx, addid, LOONGARCH_GPR_SP, LOONGARCH_GPR_SP, save_size);
@@ -2652,6 +2708,17 @@ bool bpf_jit_supports_arena(void)
 bool bpf_jit_supports_callx(void)
 {
 	return true;
+}
+
+bool bpf_jit_supports_exceptions(void)
+{
+	/*
+	 * Walking kernel and BPF frames from within bpf_throw() relies
+	 * on arch_bpf_stack_walk(), which is only implemented for the ORC
+	 * unwinder. ORC reports each frame's stack and frame pointer and
+	 * walks JITed BPF frames via its frame-pointer fallback.
+	 */
+	return IS_ENABLED(CONFIG_UNWINDER_ORC);
 }
 
 bool bpf_jit_supports_fsession(void)
