@@ -69,6 +69,8 @@
 		pinctrl-names = "default";
 
 		iovcc-supply = <&vreg_l11a_1p8>; /* VDDIO in shematics */
+		vsn-supply = <&pm660l_lcdb_ncp>;
+		vsp-supply = <&pm660l_lcdb_ldo>;
 
 		port {
 			panel_in: endpoint {
@@ -107,6 +109,22 @@
 
 &pm660_rradc {
 	status = "okay";
+};
+
+&pm660l_lcdb {
+	status = "okay";
+};
+
+&pm660l_lcdb_ldo {
+	regulator-boot-on;
+	regulator-min-microvolt = <5500000>;
+	regulator-max-microvolt = <5500000>;
+};
+
+&pm660l_lcdb_ncp {
+	regulator-boot-on;
+	regulator-min-microvolt = <5500000>;
+	regulator-max-microvolt = <5500000>;
 };
 
 &pm660l_wled {
