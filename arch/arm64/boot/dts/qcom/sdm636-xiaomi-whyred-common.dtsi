@@ -102,23 +102,6 @@
 		};
 	};
 
-	/*
-	 * This is here until we have a driver for QPNP LCDB regulator.
-	 * It can emulate both positive LDO and negative NCP supplies for panel.
-	 */
-	lcdb_fixed: lcdb-regulator {
-		compatible = "regulator-fixed";
-		regulator-name = "lcdb";
-		/*
-		 * Actual range for LCDB is 4.0 - 6.0V, but
-		 * stock bootloader sets voltage to 5.4 V
-		 */
-		regulator-min-microvolt = <5400000>;
-		regulator-max-microvolt = <5400000>;
-		regulator-always-on;
-		regulator-boot-on;
-	};
-
 	reserved-memory {
 		#address-cells = <2>;
 		#size-cells = <2>;
@@ -243,8 +226,8 @@
 		reset-gpios = <&tlmm 53 GPIO_ACTIVE_LOW>;
 
 		vddio-supply = <&vreg_l11a_1p8>;
-		vddneg-supply = <&lcdb_fixed>;
-		vddpos-supply = <&lcdb_fixed>;
+		vddneg-supply = <&pm660l_lcdb_ncp>;
+		vddpos-supply = <&pm660l_lcdb_ldo>;
 
 		pinctrl-0 = <&lcd_reset_active &mdss_te_active>;
 		pinctrl-1 = <&lcd_reset_sleep &mdss_te_sleep>;
@@ -310,6 +293,22 @@
 		input-enable;
 		qcom,drive-strength = <PMIC_GPIO_STRENGTH_NO>;
 	};
+};
+
+&pm660l_lcdb {
+	status = "okay";
+};
+
+&pm660l_lcdb_ldo {
+	regulator-boot-on;
+	regulator-min-microvolt = <5400000>;
+	regulator-max-microvolt = <5400000>;
+};
+
+&pm660l_lcdb_ncp {
+	regulator-boot-on;
+	regulator-min-microvolt = <5400000>;
+	regulator-max-microvolt = <5400000>;
 };
 
 &pm660l_lpg {
