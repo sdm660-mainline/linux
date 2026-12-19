@@ -7,6 +7,53 @@
 #define _QCOM_BAM_DMA_H
 
 #include <asm/byteorder.h>
+#include <linux/bits.h>
+#include <linux/dmaengine.h>
+
+struct dma_chan;
+struct dma_device;
+
+/*
+ * BAM_CTRL workaround bits, for clients that configure a BAM instance at
+ * runtime via bam_dma_set_config().
+ */
+#define BAM_DMA_CTRL_LOCAL_CLK_GATING	   (BIT(17) | BIT(18))
+#define BAM_DMA_CTRL_CACHE_MISS_ERR_RESP	   BIT(19)
+#define BAM_DMA_CTRL_MESS_ONLY_CANCEL_WB	   BIT(20)
+
+/*
+ * Runtime configuration for a BAM instance.  A DMA client that needs a
+ * non-default hardware configuration fills this in and hands it to
+ * bam_dma_set_config() before queuing transfers; the engine applies the
+ * values as given and stays agnostic of which client it serves.  Fields
+ * left at zero keep the engine or hardware defaults.
+ */
+struct bam_dma_config {
+	u32 ctrl_clr;		/* bits to clear from BAM_CTRL workaround field */
+	u32 cnfg_bits;		/* BAM_CNFG_BITS value (0 = engine default) */
+	u32 desc_threshold;	/* BAM_DESC_CNT_TRSHLD (0 = engine default) */
+	u32 event_threshold;	/* per-pipe BAM_P_EVNT_GEN_TRSHLD (0 = hw default) */
+	bool rx_int_desc;	/* RX pipes use interrupt descriptors, not EOT */
+};
+
+#if IS_ENABLED(CONFIG_QCOM_BAM_DMA)
+void bam_dma_poll(struct dma_chan *chan);
+
+int bam_dma_set_config(struct dma_device *dma_dev,
+		       const struct bam_dma_config *config);
+#else
+/*
+ * The engine is not built: provide stubs so that clients treating BAM
+ * as an optional transport still compile and link.
+ */
+static inline void bam_dma_poll(struct dma_chan *chan) { }
+
+static inline int bam_dma_set_config(struct dma_device *dma_dev,
+				     const struct bam_dma_config *config)
+{
+	return -EOPNOTSUPP;
+}
+#endif
 
 /*
  * This data type corresponds to the native Command Element
@@ -79,4 +126,16 @@ bam_prep_ce(struct bam_cmd_element *bam_ce, u32 addr,
 {
 	bam_prep_ce_le32(bam_ce, addr, cmd, cpu_to_le32(data));
 }
+
+/*
+ * The BAM DMA engine, like the mxs DMA engine (see include/linux/dma/
+ * mxs-dma.h), can pass control words to a peripheral instead of moving
+ * data.  These control-word preparation flags are private to the bam_dma
+ * driver: clients pass them to dmaengine_prep_slave_sg(), which forwards
+ * them unchanged, and only the bam_dma driver interprets them.  They are
+ * defined starting from DMA_PREP_VENDOR, the bit at which the generic API
+ * reserves space for controller-specific preparation flags.
+ */
+#define BAM_DMA_PREP_CMD	DMA_PREP_VENDOR
+#define BAM_DMA_PREP_IMM_CMD	(DMA_PREP_VENDOR << 1)
 #endif

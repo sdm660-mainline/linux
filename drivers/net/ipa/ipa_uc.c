@@ -42,50 +42,70 @@
 #define IPA_SEND_DELAY		100	/* microseconds */
 
 /**
- * struct ipa_uc_mem_area - AP/microcontroller shared memory area
- * @command:		command code (AP->microcontroller)
- * @reserved0:		reserved bytes; avoid reading or writing
- * @command_param:	low 32 bits of command parameter (AP->microcontroller)
- * @command_param_hi:	high 32 bits of command parameter (AP->microcontroller)
- *
- * @response:		response code (microcontroller->AP)
- * @reserved1:		reserved bytes; avoid reading or writing
- * @response_param:	response parameter (microcontroller->AP)
- *
- * @event:		event code (microcontroller->AP)
- * @reserved2:		reserved bytes; avoid reading or writing
- * @event_param:	event parameter (microcontroller->AP)
- *
- * @first_error_address: address of first error-source on SNOC
- * @hw_state:		state of hardware (including error type information)
- * @warning_counter:	counter of non-fatal hardware errors
- * @reserved3:		reserved bytes; avoid reading or writing
- * @interface_version:	hardware-reported interface version
- * @reserved4:		reserved bytes; avoid reading or writing
+ * union ipa_uc_mem_area - AP/microcontroller shared memory area
+ * @v2:		IPA v2.x layout; no command_param_hi, so response,
+ *		response_param, event and event_param sit four bytes lower
+ *		than in the v3 layout
+ * @v3:		IPA v3.x layout
  *
  * A shared memory area at the base of IPA resident memory is used for
  * communication with the microcontroller.  The region is 128 bytes in
  * size, but only the first 40 bytes (structured this way) are used.
+ *
+ * The v2.x layout has no high 32 bits of command parameter, and
+ * instead has an extra reserved field after event_param: response
+ * through event_param therefore sit four bytes lower than in the
+ * v3.x layout, while first_error_address onward are at the same
+ * offsets in both arms.  The reserved fields are placed differently
+ * in each arm.  Access members only through the UC_FIELD() macro,
+ * which selects the arm matching the IPA version; reserved bytes
+ * must not be read or written.
  */
-struct ipa_uc_mem_area {
-	u8 command;		/* enum ipa_uc_command */
-	u8 reserved0[3];
-	__le32 command_param;
-	__le32 command_param_hi;
-	u8 response;		/* enum ipa_uc_response */
-	u8 reserved1[3];
-	__le32 response_param;
-	u8 event;		/* enum ipa_uc_event */
-	u8 reserved2[3];
+union ipa_uc_mem_area {
+	struct {
+		u8 command;		/* enum ipa_uc_command */
+		u8 reserved0[3];
+		__le32 command_param;
+		u8 response;		/* enum ipa_uc_response */
+		u8 reserved1[3];
+		__le32 response_param;
+		u8 event;		/* enum ipa_uc_event */
+		u8 reserved2[3];
 
-	__le32 event_param;
-	__le32 first_error_address;
-	u8 hw_state;
-	u8 warning_counter;
-	__le16 reserved3;
-	__le16 interface_version;
-	__le16 reserved4;
+		__le32 event_param;
+		__le32 reserved3;
+		__le32 first_error_address;
+		u8 hw_state;
+		u8 warning_counter;
+		__le16 reserved4;
+		__le16 interface_version;
+		__le16 reserved5;
+	} v2;
+	struct {
+		u8 command;		/* enum ipa_uc_command */
+		u8 reserved0[3];
+		__le32 command_param;
+		__le32 command_param_hi;
+		u8 response;		/* enum ipa_uc_response */
+		u8 reserved1[3];
+		__le32 response_param;
+		u8 event;		/* enum ipa_uc_event */
+		u8 reserved2[3];
+
+		__le32 event_param;
+		__le32 first_error_address;
+		u8 hw_state;
+		u8 warning_counter;
+		__le16 reserved3;
+		__le16 interface_version;
+		__le16 reserved4;
+	} v3;
 };
+
+#define UC_FIELD(_ipa, _field)					\
+	(*(((_ipa)->version >= IPA_VERSION_3_0) ?		\
+	   &(ipa_uc_shared(_ipa)->v3._field) :			\
+	   &(ipa_uc_shared(_ipa)->v2._field)))
 
 /** enum ipa_uc_command - commands from the AP to the microcontroller */
 enum ipa_uc_command {
@@ -117,7 +137,7 @@ enum ipa_uc_event {
 	IPA_UC_EVENT_LOG_INFO		= 0x2,
 };
 
-static struct ipa_uc_mem_area *ipa_uc_shared(struct ipa *ipa)
+static union ipa_uc_mem_area *ipa_uc_shared(struct ipa *ipa)
 {
 	const struct ipa_mem *mem = ipa_mem_find(ipa, IPA_MEM_UC_SHARED);
 	u32 offset = ipa->mem_offset + mem->offset;
@@ -128,22 +148,22 @@ static struct ipa_uc_mem_area *ipa_uc_shared(struct ipa *ipa)
 /* Microcontroller event IPA interrupt handler */
 static void ipa_uc_event_handler(struct ipa *ipa)
 {
-	struct ipa_uc_mem_area *shared = ipa_uc_shared(ipa);
 	struct device *dev = ipa->dev;
+	u32 event = UC_FIELD(ipa, event);
 
-	if (shared->event == IPA_UC_EVENT_ERROR)
+	if (event == IPA_UC_EVENT_ERROR)
 		dev_err(dev, "microcontroller error event\n");
-	else if (shared->event != IPA_UC_EVENT_LOG_INFO)
+	else if (event != IPA_UC_EVENT_LOG_INFO)
 		dev_err(dev, "unsupported microcontroller event %u\n",
-			shared->event);
+			event);
 	/* The LOG_INFO event can be safely ignored */
 }
 
 /* Microcontroller response IPA interrupt handler */
 static void ipa_uc_response_hdlr(struct ipa *ipa)
 {
-	struct ipa_uc_mem_area *shared = ipa_uc_shared(ipa);
 	struct device *dev = ipa->dev;
+	u32 response = UC_FIELD(ipa, response);
 
 	/* An INIT_COMPLETED response message is sent to the AP by the
 	 * microcontroller when it is operational.  Other than this, the AP
@@ -153,20 +173,30 @@ static void ipa_uc_response_hdlr(struct ipa *ipa)
 	 * We can drop the power reference taken in ipa_uc_power() once we
 	 * know the microcontroller has finished its initialization.
 	 */
-	switch (shared->response) {
+	switch (response) {
 	case IPA_UC_RESPONSE_INIT_COMPLETED:
-		if (ipa->uc_powered) {
-			ipa->uc_loaded = true;
-			ipa_power_retention(ipa, true);
+		if (ipa->uc_loaded)
+			break;
+		/* The modem can boot (and load the microcontroller) before
+		 * this driver probes, in which case no SSR "before powerup"
+		 * event has set uc_powered.  The uC-ready signal is what
+		 * completes the IPA QMI handshake on v2.x, so accept it
+		 * regardless, and only drop the power reference if we
+		 * actually took one.
+		 */
+		if (!ipa->uc_powered)
+			dev_dbg(dev, "uC ready before modem powerup event\n");
+		else
 			(void)pm_runtime_put_autosuspend(dev);
-			ipa->uc_powered = false;
-		} else {
-			dev_warn(dev, "unexpected init_completed response\n");
-		}
+		ipa->uc_powered = false;
+		ipa->uc_loaded = true;
+		ipa_power_retention(ipa, true);
+		dev_dbg(dev, "microcontroller ready; signalling QMI\n");
+		ipa_qmi_signal_uc_loaded(ipa);
 		break;
 	default:
 		dev_warn(dev, "unsupported microcontroller response %u\n",
-			 shared->response);
+			 response);
 		break;
 	}
 }
@@ -180,11 +210,41 @@ void ipa_uc_interrupt_handler(struct ipa *ipa, enum ipa_irq_id irq_id)
 		ipa_uc_response_hdlr(ipa);
 }
 
+/* Pick up a uC INIT_COMPLETED response that arrived before this driver
+ * enabled its interrupt (for example, the modem booted long before ipa.ko
+ * was loaded).  The response stays in the shared area until the AP writes
+ * a new command, so it can be recovered here.
+ */
+void ipa_uc_check_ready(struct ipa *ipa)
+{
+	if (UC_FIELD(ipa, response) != IPA_UC_RESPONSE_INIT_COMPLETED)
+		return;
+
+	/* Run the normal response handler, which deals with the power
+	 * reference, the uc_loaded flag and signalling the QMI layer.
+	 */
+	ipa_uc_response_hdlr(ipa);
+}
+
 /* Configure the IPA microcontroller subsystem */
 void ipa_uc_config(struct ipa *ipa)
 {
 	ipa->uc_powered = false;
 	ipa->uc_loaded = false;
+
+	/*
+	 * The uC may have signalled INIT_COMPLETED before this driver
+	 * enabled its interrupt; recover that now, while the UC interrupts
+	 * are still masked.  This also keeps the response handler
+	 * single-threaded: it is otherwise reachable only from the
+	 * (single-threaded) ISR, and a concurrent call could drop the
+	 * proxy power reference twice.  The recovery must run before the
+	 * QMI setup: the service lookup there can immediately trigger the
+	 * INIT_DRIVER request, which must see the up-to-date uc_loaded
+	 * flag.
+	 */
+	ipa_uc_check_ready(ipa);
+
 	ipa_interrupt_enable(ipa, IPA_IRQ_UC_0);
 	ipa_interrupt_enable(ipa, IPA_IRQ_UC_1);
 }
@@ -194,8 +254,16 @@ void ipa_uc_deconfig(struct ipa *ipa)
 {
 	struct device *dev = ipa->dev;
 
-	ipa_interrupt_disable(ipa, IPA_IRQ_UC_1);
-	ipa_interrupt_disable(ipa, IPA_IRQ_UC_0);
+	/*
+	 * Quiesce the UC interrupts: masking alone is not enough,
+	 * because an in-flight ipa_isr_thread() cached the enabled mask
+	 * at entry and could still dispatch a UC response.  A response
+	 * handler running after this point could re-enable power
+	 * retention (which the uc_loaded check below would skip) or drop
+	 * the proxy power reference a second time.
+	 */
+	ipa_interrupt_uc_quiesce(ipa);
+
 	if (ipa->uc_loaded)
 		ipa_power_retention(ipa, false);
 
@@ -214,6 +282,15 @@ void ipa_uc_power(struct ipa *ipa)
 
 	if (already)
 		return;
+
+	/* If the microcontroller is already loaded, the INIT_DRIVER
+	 * request will tell the modem to skip the uC load, so no
+	 * INIT_COMPLETED response - and thus no drop of this reference -
+	 * will follow; don't take one.
+	 */
+	if (ipa->uc_loaded)
+		return;
+
 	already = true;		/* Only do this on first boot */
 
 	/* This power reference dropped in ipa_uc_response_hdlr() above */
@@ -229,16 +306,16 @@ void ipa_uc_power(struct ipa *ipa)
 /* Send a command to the microcontroller */
 static void send_uc_command(struct ipa *ipa, u32 command, u32 command_param)
 {
-	struct ipa_uc_mem_area *shared = ipa_uc_shared(ipa);
 	const struct reg *reg;
 	u32 val;
 
 	/* Fill in the command data */
-	shared->command = command;
-	shared->command_param = cpu_to_le32(command_param);
-	shared->command_param_hi = 0;
-	shared->response = 0;
-	shared->response_param = 0;
+	UC_FIELD(ipa, command) = command;
+	UC_FIELD(ipa, command_param) = cpu_to_le32(command_param);
+	if (ipa->version >= IPA_VERSION_3_0)
+		ipa_uc_shared(ipa)->v3.command_param_hi = 0;
+	UC_FIELD(ipa, response) = 0;
+	UC_FIELD(ipa, response_param) = 0;
 
 	/* Use an interrupt to tell the microcontroller the command is ready */
 	reg = ipa_reg(ipa, IPA_IRQ_UC);

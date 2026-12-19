@@ -28,6 +28,7 @@
 #include <linux/clk.h>
 #include <linux/device.h>
 #include <linux/dma-mapping.h>
+#include <linux/dma/qcom_bam_dma.h>
 #include <linux/dmaengine.h>
 #include <linux/init.h>
 #include <linux/interrupt.h>
@@ -40,6 +41,7 @@
 #include <linux/of.h>
 #include <linux/platform_device.h>
 #include <linux/pm_runtime.h>
+
 #include <linux/scatterlist.h>
 #include <linux/slab.h>
 
@@ -59,6 +61,7 @@ struct bam_desc_hw {
 #define DESC_FLAG_EOB BIT(13)
 #define DESC_FLAG_NWD BIT(12)
 #define DESC_FLAG_CMD BIT(11)
+#define DESC_FLAG_IMM BIT(8)
 
 struct bam_async_desc {
 	struct virt_dma_desc vd;
@@ -419,6 +422,7 @@ struct bam_device {
 	u32 ee;
 	bool controlled_remotely;
 	bool powered_remotely;
+	struct bam_dma_config config;
 	u32 active_channels;
 
 	const struct reg_offset_data *layout;
@@ -466,16 +470,20 @@ static void bam_reset(struct bam_device *bdev)
 	/* make sure previous stores are visible before enabling BAM */
 	wmb();
 
+	if (bdev->config.ctrl_clr)
+		val &= ~bdev->config.ctrl_clr;
+
 	/* enable bam */
 	val |= BAM_EN;
 	writel_relaxed(val, bam_addr(bdev, 0, BAM_CTRL));
 
-	/* set descriptor threshold, start with 4 bytes */
-	writel_relaxed(DEFAULT_CNT_THRSHLD,
-			bam_addr(bdev, 0, BAM_DESC_CNT_TRSHLD));
+	/* set the descriptor count threshold */
+	writel_relaxed(bdev->config.desc_threshold ?: DEFAULT_CNT_THRSHLD,
+		       bam_addr(bdev, 0, BAM_DESC_CNT_TRSHLD));
 
-	/* Enable default set of h/w workarounds, ie all except BAM_FULL_PIPE */
-	writel_relaxed(BAM_CNFG_BITS_DEFAULT, bam_addr(bdev, 0, BAM_CNFG_BITS));
+	/* Enable the workaround bits the client configured */
+	writel_relaxed(bdev->config.cnfg_bits ?: BAM_CNFG_BITS_DEFAULT,
+			bam_addr(bdev, 0, BAM_CNFG_BITS));
 
 	/* enable irqs for errors */
 	writel_relaxed(BAM_ERROR_EN | BAM_HRESP_ERR_EN,
@@ -484,6 +492,49 @@ static void bam_reset(struct bam_device *bdev)
 	/* unmask global bam interrupt */
 	writel_relaxed(BAM_IRQ_MSK, bam_addr(bdev, 0, BAM_IRQ_SRCS_MSK_EE));
 }
+
+/**
+ * bam_dma_set_config() - configure a BAM instance at runtime
+ * @dma_dev:	the dma_device of the BAM instance to configure
+ * @config:	configuration values; zero fields keep the defaults
+ *
+ * A DMA client that needs a non-default hardware configuration calls this
+ * before queuing transfers.  The engine programs the registers as given
+ * and stays agnostic of which client it serves.  It is safe to call after
+ * the instance has already been reset; the values are re-applied.
+ */
+int bam_dma_set_config(struct dma_device *dma_dev,
+		       const struct bam_dma_config *config)
+{
+	struct bam_device *bdev = container_of(dma_dev, struct bam_device,
+					       common);
+	u32 val;
+	int ret;
+
+	if (config->desc_threshold > 0xffff ||
+	    config->event_threshold > 0xffff)
+		return -EINVAL;
+
+	ret = pm_runtime_resume_and_get(bdev->dev);
+	if (ret < 0)
+		return ret;
+
+	bdev->config = *config;
+
+	val = readl_relaxed(bam_addr(bdev, 0, BAM_CTRL));
+	val &= ~bdev->config.ctrl_clr;
+	writel_relaxed(val, bam_addr(bdev, 0, BAM_CTRL));
+
+	writel_relaxed(bdev->config.desc_threshold ?: DEFAULT_CNT_THRSHLD,
+		       bam_addr(bdev, 0, BAM_DESC_CNT_TRSHLD));
+	writel_relaxed(bdev->config.cnfg_bits ?: BAM_CNFG_BITS_DEFAULT,
+		       bam_addr(bdev, 0, BAM_CNFG_BITS));
+
+	pm_runtime_put_autosuspend(bdev->dev);
+
+	return 0;
+}
+EXPORT_SYMBOL_GPL(bam_dma_set_config);
 
 /**
  * bam_reset_channel - Reset individual BAM DMA channel
@@ -532,6 +583,12 @@ static void bam_chan_init_hw(struct bam_chan *bchan,
 			bam_addr(bdev, bchan->id, BAM_P_DESC_FIFO_ADDR));
 	writel_relaxed(BAM_FIFO_SIZE,
 			bam_addr(bdev, bchan->id, BAM_P_FIFO_SIZES));
+
+	/* Program the client-configured event threshold on each pipe */
+	if (bdev->config.event_threshold)
+		writel_relaxed(bdev->config.event_threshold,
+			       bam_addr(bdev, bchan->id,
+					BAM_P_EVNT_GEN_TRSHLD));
 
 	/* enable the per pipe interrupts, enable EOT, ERR, and INT irqs */
 	writel_relaxed(P_DEFAULT_IRQS_EN,
@@ -698,8 +755,17 @@ static struct dma_async_tx_descriptor *bam_prep_slave_sg(struct dma_chan *chan,
 	if (flags & DMA_PREP_FENCE)
 		async_desc->flags |= DESC_FLAG_NWD;
 
-	if (flags & DMA_PREP_INTERRUPT)
-		async_desc->flags |= DESC_FLAG_EOT;
+	if (flags & DMA_PREP_INTERRUPT) {
+		/*
+		 * A client may configure RX pipes to use an interrupt
+		 * descriptor instead of an end-of-transfer one; TX and
+		 * commands always use end-of-transfer.
+		 */
+		if (bdev->config.rx_int_desc && direction == DMA_DEV_TO_MEM)
+			async_desc->flags |= DESC_FLAG_INT;
+		else
+			async_desc->flags |= DESC_FLAG_EOT;
+	}
 
 	async_desc->num_desc = num_alloc;
 	async_desc->curr_desc = async_desc->desc;
@@ -712,8 +778,10 @@ static struct dma_async_tx_descriptor *bam_prep_slave_sg(struct dma_chan *chan,
 		unsigned int curr_offset = 0;
 
 		do {
-			if (flags & DMA_PREP_CMD)
+			if (flags & BAM_DMA_PREP_CMD)
 				desc->flags |= cpu_to_le16(DESC_FLAG_CMD);
+			else if (flags & BAM_DMA_PREP_IMM_CMD)
+				desc->flags |= cpu_to_le16(DESC_FLAG_IMM);
 
 			desc->addr = cpu_to_le32(sg_dma_address(sg) +
 						 curr_offset);
@@ -835,16 +903,190 @@ static int bam_resume(struct dma_chan *chan)
 }
 
 /**
- * process_channel_irqs - processes the channel interrupts
- * @bdev: bam controller
+ * bam_update_rx_result - account for bytes received by completed descriptors
+ * @bchan: bam channel
+ * @async_desc: descriptor whose hardware descriptors have completed
  *
- * This function processes the channel interrupts
- *
+ * On a producer pipe the BAM writes the number of bytes it transferred back
+ * into the size field of each completed descriptor in the FIFO. Report the
+ * unused part of the buffers as residue, so that clients using
+ * callback_result know how much data was received. Only the last descriptor
+ * of a transfer may be short, otherwise the transfer is marked as aborted.
+ * Clients that rely on the residue should therefore use a single buffer of
+ * at most BAM_FIFO_SIZE bytes per transfer. The residue is undefined if the
+ * result is not DMA_TRANS_NOERROR.
  */
+static void bam_update_rx_result(struct bam_chan *bchan,
+				 struct bam_async_desc *async_desc)
+{
+	struct bam_desc_hw *fifo = PTR_ALIGN(bchan->fifo_virt,
+					    sizeof(struct bam_desc_hw));
+	u32 i;
+
+	if (async_desc->dir != DMA_DEV_TO_MEM)
+		return;
+
+	/* Read the written back sizes only after reading BAM_P_SW_OFSTS */
+	dma_rmb();
+
+	for (i = 0; i < async_desc->xfer_len; i++) {
+		u16 expected = le16_to_cpu(async_desc->curr_desc[i].size);
+		u16 received = le16_to_cpu(fifo[(bchan->head + i) %
+						 MAX_DESCRIPTORS].size);
+
+		if (received > expected) {
+			async_desc->vd.tx_result.result = DMA_TRANS_WRITE_FAILED;
+			async_desc->vd.tx_result.residue += expected;
+			continue;
+		}
+
+		/*
+		 * The next descriptor writes from its own address, so a short
+		 * write before the last one leaves a hole in the buffer that
+		 * cannot be described by the residue.
+		 */
+		if (received < expected && i != async_desc->num_desc - 1 &&
+		    async_desc->vd.tx_result.result == DMA_TRANS_NOERROR)
+			async_desc->vd.tx_result.result = DMA_TRANS_ABORTED;
+
+		async_desc->vd.tx_result.residue += expected - received;
+	}
+}
+
+/**
+ * bam_chan_process_done_locked - retire descriptors the hardware has finished with
+ * @bchan: BAM channel to process
+ *
+ * The channel lock must be held, and register access requires the BAM
+ * clock to be enabled (runtime PM).
+ */
+static void bam_chan_process_done_locked(struct bam_chan *bchan)
+{
+	struct bam_device *bdev = bchan->bdev;
+	u32 pipe_stts, offset, avail;
+	struct bam_async_desc *async_desc, *tmp;
+	u32 i = bchan->id;
+
+	/* clear pipe irq */
+	pipe_stts = readl_relaxed(bam_addr(bdev, i, BAM_P_IRQ_STTS));
+
+	writel_relaxed(pipe_stts, bam_addr(bdev, i, BAM_P_IRQ_CLR));
+
+	if (!bchan->initialized)
+		return;
+
+	offset = readl_relaxed(bam_addr(bdev, i, BAM_P_SW_OFSTS)) &
+			       P_SW_OFSTS_MASK;
+	offset /= sizeof(struct bam_desc_hw);
+
+	/* Number of bytes available to read */
+	avail = CIRC_CNT(offset, bchan->head, MAX_DESCRIPTORS + 1);
+
+	if (offset < bchan->head)
+		avail--;
+
+	list_for_each_entry_safe(async_desc, tmp,
+				 &bchan->desc_list, desc_node) {
+		/* Not enough data to read */
+		if (avail < async_desc->xfer_len)
+			break;
+
+		bam_update_rx_result(bchan, async_desc);
+
+		/* manage FIFO */
+		bchan->head += async_desc->xfer_len;
+		bchan->head %= MAX_DESCRIPTORS;
+
+		async_desc->num_desc -= async_desc->xfer_len;
+		async_desc->curr_desc += async_desc->xfer_len;
+		avail -= async_desc->xfer_len;
+
+		/*
+		 * if complete, process cookie. Otherwise
+		 * push back to front of desc_issued so that
+		 * it gets restarted by the tasklet
+		 */
+		if (!async_desc->num_desc) {
+			vchan_cookie_complete(&async_desc->vd);
+		} else {
+			list_add(&async_desc->vd.node,
+				 &bchan->vc.desc_issued);
+		}
+		list_del(&async_desc->desc_node);
+	}
+}
+
+/**
+ * bam_chan_process_done - retire descriptors the hardware has finished with
+ * @bchan: BAM channel to process
+ */
+static void bam_chan_process_done(struct bam_chan *bchan)
+{
+	guard(spinlock_irqsave)(&bchan->vc.lock);
+
+	bam_chan_process_done_locked(bchan);
+}
+
+/**
+ * bam_dma_poll() - retire completed descriptors without an interrupt
+ * @chan: BAM DMA channel
+ *
+ * Some BAM instances never raise their completion interrupt (the IPA BAM
+ * on some Qualcomm SoCs is one).  Clients can call this periodically to
+ * process finished descriptors and complete their cookies.
+ */
+void bam_dma_poll(struct dma_chan *chan)
+{
+	struct bam_chan *bchan = to_bam_chan(chan);
+	struct bam_device *bdev = bchan->bdev;
+	unsigned long flags;
+	bool work;
+	int ret;
+
+	spin_lock_irqsave(&bchan->vc.lock, flags);
+
+	/*
+	 * Don't wake the device for a channel with neither descriptors in
+	 * flight nor transfers queued.
+	 */
+	work = bchan->initialized &&
+	       (!list_empty(&bchan->desc_list) ||
+		!list_empty(&bchan->vc.desc_issued));
+
+	spin_unlock_irqrestore(&bchan->vc.lock, flags);
+
+	if (!work)
+		return;
+
+	/* Register access requires the BAM clock, held via runtime PM */
+	ret = pm_runtime_resume_and_get(bdev->dev);
+	if (ret < 0)
+		return;
+
+	spin_lock_irqsave(&bchan->vc.lock, flags);
+
+	bam_chan_process_done_locked(bchan);
+
+	/*
+	 * Descriptors split across FIFO batches, and transfers queued
+	 * while the channel was busy, are started by the tasklet; on a
+	 * channel without completion interrupts nothing else schedules
+	 * it.
+	 */
+	work = !list_empty(&bchan->vc.desc_issued);
+
+	spin_unlock_irqrestore(&bchan->vc.lock, flags);
+
+	if (work)
+		tasklet_schedule(&bdev->task);
+
+	pm_runtime_put_autosuspend(bdev->dev);
+}
+EXPORT_SYMBOL_GPL(bam_dma_poll);
+
 static u32 process_channel_irqs(struct bam_device *bdev)
 {
-	u32 i, srcs, pipe_stts, offset, avail;
-	struct bam_async_desc *async_desc, *tmp;
+	u32 i, srcs;
 
 	srcs = readl_relaxed(bam_addr(bdev, 0, BAM_IRQ_SRCS_EE));
 
@@ -853,55 +1095,8 @@ static u32 process_channel_irqs(struct bam_device *bdev)
 		return srcs;
 
 	for (i = 0; i < bdev->num_channels; i++) {
-		struct bam_chan *bchan = &bdev->channels[i];
-
-		if (!(srcs & BIT(i)))
-			continue;
-
-		/* clear pipe irq */
-		pipe_stts = readl_relaxed(bam_addr(bdev, i, BAM_P_IRQ_STTS));
-
-		writel_relaxed(pipe_stts, bam_addr(bdev, i, BAM_P_IRQ_CLR));
-
-		guard(spinlock_irqsave)(&bchan->vc.lock);
-
-		offset = readl_relaxed(bam_addr(bdev, i, BAM_P_SW_OFSTS)) &
-				       P_SW_OFSTS_MASK;
-		offset /= sizeof(struct bam_desc_hw);
-
-		/* Number of bytes available to read */
-		avail = CIRC_CNT(offset, bchan->head, MAX_DESCRIPTORS + 1);
-
-		if (offset < bchan->head)
-			avail--;
-
-		list_for_each_entry_safe(async_desc, tmp,
-					 &bchan->desc_list, desc_node) {
-			/* Not enough data to read */
-			if (avail < async_desc->xfer_len)
-				break;
-
-			/* manage FIFO */
-			bchan->head += async_desc->xfer_len;
-			bchan->head %= MAX_DESCRIPTORS;
-
-			async_desc->num_desc -= async_desc->xfer_len;
-			async_desc->curr_desc += async_desc->xfer_len;
-			avail -= async_desc->xfer_len;
-
-			/*
-			 * if complete, process cookie. Otherwise
-			 * push back to front of desc_issued so that
-			 * it gets restarted by the tasklet
-			 */
-			if (!async_desc->num_desc) {
-				vchan_cookie_complete(&async_desc->vd);
-			} else {
-				list_add(&async_desc->vd.node,
-					 &bchan->vc.desc_issued);
-			}
-			list_del(&async_desc->desc_node);
-		}
+		if (srcs & BIT(i))
+			bam_chan_process_done(&bdev->channels[i]);
 	}
 
 	return srcs;
@@ -997,6 +1192,19 @@ static enum dma_status bam_tx_status(struct dma_chan *chan, dma_cookie_t cookie,
 	return ret;
 }
 
+/*
+ * The dmaengine core guarantees that dmaengine_terminate_sync() does not
+ * return until the channel's completion callbacks have finished running.
+ * virt-dma runs those callbacks in the channel's tasklet, so synchronize
+ * it here.
+ */
+static void bam_dma_synchronize(struct dma_chan *chan)
+{
+	struct bam_chan *bchan = to_bam_chan(chan);
+
+	vchan_synchronize(&bchan->vc);
+}
+
 /**
  * bam_apply_new_config
  * @bchan: bam dma channel
@@ -1008,7 +1216,12 @@ static void bam_apply_new_config(struct bam_chan *bchan,
 	struct bam_device *bdev = bchan->bdev;
 	u32 maxburst;
 
-	if (!bdev->controlled_remotely) {
+	/*
+	 * The descriptor-count threshold is a global BAM setting.  A client
+	 * that fixed it at runtime via bam_dma_set_config() owns that value,
+	 * so do not let the per-channel slave maxburst overwrite it.
+	 */
+	if (!bdev->controlled_remotely && !bdev->config.desc_threshold) {
 		if (dir == DMA_DEV_TO_MEM)
 			maxburst = bchan->slave.src_maxburst;
 		else
@@ -1361,6 +1574,7 @@ static int bam_dma_probe(struct platform_device *pdev)
 	bdev->common.device_terminate_all = bam_dma_terminate_all;
 	bdev->common.device_issue_pending = bam_issue_pending;
 	bdev->common.device_tx_status = bam_tx_status;
+	bdev->common.device_synchronize = bam_dma_synchronize;
 	bdev->common.dev = bdev->dev;
 
 	ret = dma_async_device_register(&bdev->common);

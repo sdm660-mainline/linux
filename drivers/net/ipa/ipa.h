@@ -9,7 +9,7 @@
 #include <linux/notifier.h>
 #include <linux/types.h>
 
-#include "gsi.h"
+#include "ipa_dma.h"
 #include "ipa_endpoint.h"
 #include "ipa_mem.h"
 #include "ipa_qmi.h"
@@ -23,7 +23,7 @@ struct ipa_smp2p;
 
 /**
  * struct ipa - IPA information
- * @gsi:		Embedded GSI structure
+ * @dma_subsys:		Embedded DMA subsystem structure
  * @version:		IPA hardware version
  * @dev:		IPA device pointer
  * @completion:		Used to signal pipeline clear transfer complete
@@ -33,6 +33,41 @@ struct ipa_smp2p;
  * @power:		IPA power information
  * @table_addr:		DMA address of filter/route table content
  * @table_virt:		Virtual address of filter/route table content
+ * @filter_table_addr:	DMA address of IPA v2.x IPv4 filter table content
+ * @filter_table_virt:	Virtual address of IPA v2.x IPv4 filter table content
+ * @filter_table_size:	Size (bytes) of IPA v2.x IPv4 filter table content
+ * @filter_table_addr_v6:	DMA address of IPA v2.x IPv6 filter table content
+ * @filter_table_virt_v6:	Virtual address of IPA v2.x IPv6 filter table content
+ * @filter_table_size_v6:	Size (bytes) of IPA v2.x IPv6 filter table content
+ * @ap_filter_rule_addr:	DMA address of the AP's match-all filter rule
+ * @ap_filter_rule_virt:	Virtual address of the AP's match-all filter rule
+ * @modem_flt_rule_virt:	Filter rule sets installed for the AP's uplink
+ *				pipe, indexed by IP version
+ * @modem_flt_rule_addr:	DMA addresses of the filter rule sets, indexed
+ *				by IP version
+ * @modem_flt_rule_size:	Sizes (bytes) of the filter rule sets, indexed
+ *				by IP version
+ * @dl_flt_rule_virt:	Virtual address of the match-all rule for the
+ *			modem's TX pipe
+ * @dl_flt_rule_addr:	DMA address of the match-all rule for the modem's
+ *			TX pipe
+ * @dl_flt_rule_size:	Size (bytes) of the match-all rule for the modem's
+ *			TX pipe
+ * @wan_route_rule_addr:	DMA address of the route rule that delivers
+ *				downlink traffic to the AP WAN pipe
+ * @wan_route_rule_virt:	Virtual address of the route rule that delivers
+ *				downlink traffic to the AP WAN pipe
+ * @hdr_table_virt:	Virtual address of the QMAP header template table
+ * @hdr_table_addr:	DMA address of the QMAP header template table
+ * @hdr_table_size:	Size (bytes) of the QMAP header template table
+ * @proc_ctx_virt:	Virtual address of the WAN route processing context
+ * @proc_ctx_addr:	DMA address of the WAN route processing context
+ * @proc_ctx_size:	Size (bytes) of the WAN route processing context
+ * @route_table_addr:	DMA address of IPA v2.x route table content
+ * @route_table_virt:	Virtual address of IPA v2.x route table content
+ * @route_table_size:	Size (bytes) of IPA v2.x route table content
+ * @ap_route_rule_addr:	DMA address of the AP's match-all route rule
+ * @ap_route_rule_virt:	Virtual address of the AP's match-all route rule
  * @route_count:	Total number of entries in a routing table
  * @modem_route_count:	Number of modem entries in a routing table
  * @filter_count:	Maximum number of entries in a filter table
@@ -54,6 +89,11 @@ struct ipa_smp2p;
  * @zero_addr:		DMA address of preallocated zero-filled memory
  * @zero_virt:		Virtual address of preallocated zero-filled memory
  * @zero_size:		Size (bytes) of preallocated zero-filled memory
+ * @system_hdr_addr:	DMA address of the IPA v2.x system header table
+ * @system_hdr_virt:	Virtual address of the IPA v2.x system header table
+ * @system_hdr_size:	Size (bytes) of the IPA v2.x system header table
+ * @system_window_pages:	Pages for the zeroed window mapped at the IPA
+ *			v2.x system table range
  * @endpoint_count:	Number of defined bits in most bitmaps below
  * @available_count:	Number of defined bits in the available bitmap
  * @defined:		Bitmap of endpoints defined in config data
@@ -69,9 +109,11 @@ struct ipa_smp2p;
  * @modem_state:	State of modem (stopped, running)
  * @modem_netdev:	Network device structure used for modem
  * @qmi:		QMI information
+ * @cmd_lock:		Mutex serializing users of the IPA command TX channel;
+ *			its transaction allocator and pools are not locked
  */
 struct ipa {
-	struct gsi gsi;
+	struct ipa_dma dma_subsys;
 	enum ipa_version version;
 	struct device *dev;
 	struct completion completion;
@@ -79,9 +121,49 @@ struct ipa {
 	void *notifier;
 	struct ipa_smp2p *smp2p;
 	struct ipa_power *power;
+	struct mutex cmd_lock;
 
 	dma_addr_t table_addr;
-	__le64 *table_virt;
+	void *table_virt;
+	/* Separate filter/route table content used on IPA v2.x */
+	dma_addr_t filter_table_addr;
+	void *filter_table_virt;
+	size_t filter_table_size;
+	dma_addr_t filter_table_addr_v6;
+	void *filter_table_virt_v6;
+	size_t filter_table_size_v6;
+	dma_addr_t ap_filter_rule_addr;
+	void *ap_filter_rule_virt;
+	/* Rule sets installed for the AP's uplink pipe, indexed by IP version */
+	void *modem_flt_rule_virt[2];
+	dma_addr_t modem_flt_rule_addr[2];
+	size_t modem_flt_rule_size[2];
+	/* Match-all rule set for the modem's TX (downlink to AP) pipe */
+	void *dl_flt_rule_virt;
+	dma_addr_t dl_flt_rule_addr;
+	size_t dl_flt_rule_size;
+	dma_addr_t wan_route_rule_addr;
+	void *wan_route_rule_virt;
+	/* QMAP header template table and processing context used by the
+	 * WAN route (IPA v2.x); armed during filter rule installation.
+	 */
+	void *hdr_table_virt;
+	dma_addr_t hdr_table_addr;
+	size_t hdr_table_size;
+	void *proc_ctx_virt;
+	dma_addr_t proc_ctx_addr;
+	size_t proc_ctx_size;
+	/* True once the tables above have been armed in hardware.  A
+	 * commit failure leaves them allocated but unarmed, so a later
+	 * installation re-issues the commands with the same buffers
+	 * (which must not be freed: hardware may reference them).
+	 */
+	bool hdr_table_armed;
+	dma_addr_t route_table_addr;
+	void *route_table_virt;
+	size_t route_table_size;
+	dma_addr_t ap_route_rule_addr;
+	void *ap_route_rule_virt;
 	u32 route_count;
 	u32 modem_route_count;
 	u32 filter_count;
@@ -109,6 +191,14 @@ struct ipa {
 	dma_addr_t zero_addr;
 	void *zero_virt;
 	size_t zero_size;
+
+	/* System (DRAM) header table used by IPA v2.x */
+	dma_addr_t system_hdr_addr;
+	void *system_hdr_virt;
+	size_t system_hdr_size;
+
+	/* Zeroed window mapped at the v2.x system table range */
+	struct page **system_window_pages;
 
 	/* Bitmaps indicating endpoint state */
 	u32 endpoint_count;

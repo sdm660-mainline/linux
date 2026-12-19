@@ -45,9 +45,12 @@ properties:
     oneOf:
       - enum:
           - qcom,milos-ipa
+          - qcom,msm8953-ipa
+          - qcom,msm8996-ipa
           - qcom,msm8998-ipa
           - qcom,sc7180-ipa
           - qcom,sc7280-ipa
+          - qcom,sdm630-ipa
           - qcom,sdm845-ipa
           - qcom,sdx55-ipa
           - qcom,sdx65-ipa
@@ -64,12 +67,14 @@ properties:
           - const: qcom,sm8550-ipa
 
   reg:
+    minItems: 2
     items:
       - description: IPA registers
       - description: IPA shared memory
-      - description: GSI registers
+      - description: GSI registers (not present on IPA v2.x)
 
   reg-names:
+    minItems: 2
     items:
       - const: ipa-reg
       - const: ipa-shared
@@ -79,6 +84,8 @@ properties:
     minItems: 1
     maxItems: 2
 
+  dma-coherent: true
+
   clocks:
     maxItems: 1
 
@@ -86,6 +93,7 @@ properties:
     const: core
 
   interrupts:
+    minItems: 1
     items:
       - description: IPA interrupt (hardware IRQ)
       - description: GSI interrupt (hardware IRQ)
@@ -93,11 +101,27 @@ properties:
       - description: Modem setup ready interrupt (smp2p interrupt)
 
   interrupt-names:
+    minItems: 1
     items:
       - const: ipa
       - const: gsi
       - const: ipa-clock-query
       - const: ipa-setup-ready
+
+  dmas:
+    description: |
+      BAM DMA channels used by the IPA on IPA v2.x; other IPA
+      revisions use GSI instead.
+    maxItems: 4
+
+  dma-names:
+    description: |
+      Names of the BAM DMA channels used by the IPA on IPA v2.x.
+    items:
+      - const: ap_lan_rx
+      - const: cmd_tx
+      - const: ap_modem_tx
+      - const: ap_modem_rx
 
   interconnects:
     oneOf:
@@ -173,6 +197,9 @@ properties:
       If present, a phandle for a reserved memory area that holds
       the firmware passed to Trust Zone for authentication.  Required
       when the AP (not the modem) performs early initialization.
+      IPA v2.x has no GSI firmware; the phandle instead refers to a
+      reserved-memory region with an iommu-addresses property, which
+      reserves IOVA space for the IPA system table window.
 
   firmware-name:
     maxItems: 1
@@ -191,43 +218,114 @@ properties:
 
 required:
   - compatible
-  - iommus
   - reg
   - clocks
   - interrupts
   - interconnects
-  - qcom,smem-states
 
 allOf:
-  # If qcom,gsi-loader is present, modem-init must not be present
+  # IPA v2.x has no GSI and no SMP2P interrupts; the AP uses BAM DMA
+  # channels (a separate qcom,bam-dma node) instead of GSI
   - if:
-      required:
-        - qcom,gsi-loader
+      properties:
+        compatible:
+          contains:
+            enum:
+              - qcom,msm8953-ipa
+              - qcom,msm8996-ipa
+              - qcom,sdm630-ipa
     then:
       properties:
+        reg:
+          maxItems: 2
+        reg-names:
+          maxItems: 2
+        interrupts:
+          maxItems: 1
+        interrupt-names:
+          items:
+            - const: ipa
+        qcom,smem-states: false
+        qcom,smem-state-names: false
+        qcom,gsi-loader: false
         modem-init: false
-
-      # If qcom,gsi-loader is "self", the AP loads GSI firmware, and
-      # memory-region must be specified
-      if:
-        properties:
-          qcom,gsi-loader:
-            contains:
-              const: self
-      then:
-        required:
-          - memory-region
+        # memory-region is deliberately not disallowed: IPA v2.x uses
+        # it for IOVA-space reservations (a reserved-memory node with
+        # an iommu-addresses property), not for GSI firmware.
+        firmware-name: false
+      required:
+        - dmas
+        - dma-names
+      allOf:
+        # SDM630 connects the IPA to two SMMU context banks; the other
+        # v2.x revisions use a single one
+        - if:
+            properties:
+              compatible:
+                contains:
+                  enum:
+                    - qcom,sdm630-ipa
+          then:
+            properties:
+              iommus:
+                minItems: 2
+                maxItems: 2
+        - if:
+            properties:
+              compatible:
+                contains:
+                  enum:
+                    - qcom,msm8953-ipa
+          then:
+            properties:
+              iommus:
+                maxItems: 1
     else:
-      # If qcom,gsi-loader is not present, we use deprecated behavior.
-      # If modem-init is not present, the AP loads GSI firmware, and
-      # memory-region must be specified.
-      if:
-        not:
-          required:
-            - modem-init
-      then:
-        required:
-          - memory-region
+      required:
+        - iommus
+        - qcom,smem-states
+      properties:
+        reg:
+          minItems: 3
+        reg-names:
+          minItems: 3
+        interrupts:
+          minItems: 4
+        interrupt-names:
+          minItems: 4
+        dmas: false
+        dma-names: false
+
+      allOf:
+        # If qcom,gsi-loader is present, modem-init must not be present
+        - if:
+            required:
+              - qcom,gsi-loader
+          then:
+            properties:
+              modem-init: false
+
+            # If qcom,gsi-loader is "self", the AP loads GSI firmware, and
+            # memory-region must be specified
+            if:
+              properties:
+                qcom,gsi-loader:
+                  contains:
+                    const: self
+            then:
+              required:
+                - memory-region
+          else:
+            # If qcom,gsi-loader is not present, we use deprecated behavior.
+            # If modem-init is not present, the AP loads GSI firmware, and
+            # memory-region must be specified.
+            if:
+              not:
+                required:
+                  - modem-init
+            then:
+              required:
+                - memory-region
 
 additionalProperties: false
 

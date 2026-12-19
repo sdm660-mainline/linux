@@ -122,6 +122,22 @@ static int ipa_smp2p_panic_notifier(struct notifier_block *nb,
 
 	smp2p = container_of(nb, struct ipa_smp2p, panic_notifier);
 
+	/* SMP2P is not used on IPA v2.x; just tell the microcontroller
+	 * to save state, and only if the device is runtime-active (a
+	 * panic must not wake it up).  The check must be lockless: this
+	 * runs on the panic path with interrupts disabled, and taking
+	 * dev->power.lock (as pm_runtime_get_if_active() does) could
+	 * hang if a stopped CPU holds it, or violate atomic context
+	 * rules on PREEMPT_RT.  No reference is needed: no other CPU
+	 * runs to suspend the device in the meantime.
+	 */
+	if (smp2p->ipa->version <= IPA_VERSION_2_6L) {
+		if (pm_runtime_active(smp2p->ipa->dev))
+			ipa_uc_panic_notifier(smp2p->ipa);
+
+		return NOTIFY_DONE;
+	}
+
 	ipa_smp2p_notify(smp2p);
 
 	if (smp2p->power_on)
@@ -228,6 +244,28 @@ ipa_smp2p_init(struct ipa *ipa, struct platform_device *pdev, bool modem_init)
 	u32 valid_bit;
 	int ret;
 
+	/* IPA v2.x uses plain IPA interrupts instead of SMP2P; set up
+	 * just the microcontroller panic notification.
+	 */
+	if (ipa->version <= IPA_VERSION_2_6L) {
+		smp2p = kzalloc_obj(*smp2p);
+		if (!smp2p)
+			return -ENOMEM;
+
+		smp2p->ipa = ipa;
+		mutex_init(&smp2p->mutex);
+		ipa->smp2p = smp2p;
+
+		ret = ipa_smp2p_panic_notifier_register(smp2p);
+		if (ret) {
+			ipa->smp2p = NULL;
+			mutex_destroy(&smp2p->mutex);
+			kfree(smp2p);
+		}
+
+		return ret;
+	}
+
 	valid_state = qcom_smem_state_get(dev, "ipa-clock-enabled-valid",
 					  &valid_bit);
 	if (IS_ERR(valid_state))
@@ -309,16 +347,22 @@ void ipa_smp2p_exit(struct ipa *ipa)
 {
 	struct ipa_smp2p *smp2p = ipa->smp2p;
 
+	if (!smp2p)
+		return;
+
 	if (smp2p->setup_ready_irq)
 		ipa_smp2p_irq_exit(smp2p, smp2p->setup_ready_irq);
 	ipa_smp2p_panic_notifier_unregister(smp2p);
-	ipa_smp2p_irq_exit(smp2p, smp2p->clock_query_irq);
+	if (smp2p->clock_query_irq)
+		ipa_smp2p_irq_exit(smp2p, smp2p->clock_query_irq);
 	/* We won't get notified any more; drop power reference (if any) */
 	ipa_smp2p_power_release(ipa);
 	ipa->smp2p = NULL;
 	mutex_destroy(&smp2p->mutex);
-	qcom_smem_state_put(smp2p->enabled_state);
-	qcom_smem_state_put(smp2p->valid_state);
+	if (smp2p->enabled_state)
+		qcom_smem_state_put(smp2p->enabled_state);
+	if (smp2p->valid_state)
+		qcom_smem_state_put(smp2p->valid_state);
 	kfree(smp2p);
 }
 
@@ -326,7 +370,7 @@ void ipa_smp2p_irq_disable_setup(struct ipa *ipa)
 {
 	struct ipa_smp2p *smp2p = ipa->smp2p;
 
-	if (!smp2p->setup_ready_irq)
+	if (!smp2p || !smp2p->setup_ready_irq)
 		return;
 
 	mutex_lock(&smp2p->mutex);
@@ -345,7 +389,7 @@ void ipa_smp2p_notify_reset(struct ipa *ipa)
 	struct ipa_smp2p *smp2p = ipa->smp2p;
 	u32 mask;
 
-	if (!smp2p->notified)
+	if (!smp2p || !smp2p->notified)
 		return;
 
 	ipa_smp2p_power_release(ipa);
