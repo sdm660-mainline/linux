@@ -3,7 +3,6 @@
  * Copyright (c) 2022, Aboothahir U <aboothahirpkd@gmail.com>
  */
 
-/dts-v1/;
 
 #include "sdm636.dtsi"
 #include "pm660.dtsi"
@@ -20,8 +19,6 @@
 /delete-node/ &zap_shader_region;
 
 / {
-	model = "Asus Zenfone Max Pro M1";
-	compatible = "asus,x00td", "qcom,sdm636";
 	chassis-type = "handset";
 
 	qcom,msm-id = <0x159 0x0>;
@@ -219,19 +216,6 @@
 	#size-cells = <0>;
 
 	status = "okay";
-
-	touchscreen@1 {
-		compatible = "novatek,nt36672a-ts";
-		reg = <0x1>;
-		iovcc-supply = <&vreg_l11a_1p8>;
-		interrupts-extended = <&tlmm 67 IRQ_TYPE_EDGE_RISING>;
-		pinctrl-names = "default", "sleep";
-		pinctrl-0 = <&ts_pins_active>;
-		pinctrl-1 = <&ts_int_sleep &ts_rst_sleep>;
-		reset-gpios = <&tlmm 66 GPIO_ACTIVE_LOW>;
-		touchscreen-size-x = <1080>;
-		touchscreen-size-y = <2160>;
-	};
 };
 
 &blsp_i2c6 {
@@ -259,7 +243,6 @@
 
 	panel: panel@0 {
 		reg = <0>;
-		compatible = "txd,txdi600yanpa-43v3", "novatek,nt36672a";
 
 		vddio-supply = <&vreg_l11a_1p8>;
 		vddneg-supply = <&lcdb_fixed>;
