@@ -18,6 +18,7 @@ properties:
       - shenchao,pt060jc-04n
       - syna,td4310
       - tianma,tl060fvms47-00
+      - txd,td4310-x00td
 
   reg:
     maxItems: 1
