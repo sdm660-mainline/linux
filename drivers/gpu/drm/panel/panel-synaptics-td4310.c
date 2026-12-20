@@ -67,6 +67,16 @@ static void tianma_td4310_reset(struct synaptics_td4310 *ctx)
 	msleep(35);
 }
 
+static void txd_x00td_td4310_reset(struct synaptics_td4310 *ctx)
+{
+	gpiod_set_value_cansleep(ctx->reset_gpio, 0);
+	msleep(30);
+	gpiod_set_value_cansleep(ctx->reset_gpio, 1);
+	usleep_range(10000, 11000);
+	gpiod_set_value_cansleep(ctx->reset_gpio, 0);
+	msleep(30);
+}
+
 static int synaptics_td4310_init(struct synaptics_td4310 *ctx)
 {
 	struct mipi_dsi_multi_context dsi_ctx = { .dsi = ctx->dsi };
@@ -109,6 +119,42 @@ static int tianma_td4310_init(struct synaptics_td4310 *ctx)
 
 	mipi_dsi_dcs_set_display_on_multi(&dsi_ctx);
 	mipi_dsi_msleep(&dsi_ctx, 20);
+
+	return dsi_ctx.accum_err;
+}
+
+static int txd_x00td_td4310_init(struct synaptics_td4310 *ctx)
+{
+	struct mipi_dsi_multi_context dsi_ctx = { .dsi = ctx->dsi };
+
+	ctx->dsi->mode_flags |= MIPI_DSI_MODE_LPM;
+
+	mipi_dsi_generic_write_seq_multi(&dsi_ctx, 0xb0, 0x00);
+	mipi_dsi_generic_write_seq_multi(&dsi_ctx, 0xd6, 0x01);
+	mipi_dsi_generic_write_seq_multi(&dsi_ctx, 0xc7,
+					 0x06, 0x1c, 0x2b, 0x3e, 0x4e, 0x5a,
+					 0x73, 0x83, 0x90, 0x9c, 0x4e, 0x5a,
+					 0x68, 0x7c, 0x85, 0x90, 0x9e, 0xa9,
+					 0xb2, 0x06, 0x1b, 0x2a, 0x3d, 0x4d,
+					 0x59, 0x72, 0x83, 0x90, 0x9c, 0x4e,
+					 0x5a, 0x68, 0x7c, 0x85, 0x90, 0x9e,
+					 0xa9, 0xb2);
+	mipi_dsi_generic_write_seq_multi(&dsi_ctx, 0xc8,
+					 0x01, 0x00, 0xfc, 0x01, 0x02, 0xfc,
+					 0x00, 0x00, 0xfd, 0x01, 0xff, 0xfc,
+					 0x00, 0x00, 0xfe, 0xfa, 0xf8, 0xfc,
+					 0x00);
+	mipi_dsi_generic_write_seq_multi(&dsi_ctx, 0xf3, 0x02, 0x00, 0xb4);
+	/* Vendor init writes 0xd6 twice */
+	mipi_dsi_generic_write_seq_multi(&dsi_ctx, 0xd6, 0x01);
+	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, MIPI_DCS_SET_DISPLAY_BRIGHTNESS, 0xff);
+	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, MIPI_DCS_WRITE_CONTROL_DISPLAY, 0x0c);
+	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, MIPI_DCS_WRITE_POWER_SAVE, 0x00);
+	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, MIPI_DCS_SET_ADDRESS_MODE, 0x00);
+	mipi_dsi_dcs_exit_sleep_mode_multi(&dsi_ctx);
+	mipi_dsi_msleep(&dsi_ctx, 150);
+	mipi_dsi_dcs_set_display_on_multi(&dsi_ctx);
+	mipi_dsi_msleep(&dsi_ctx, 80);
 
 	return dsi_ctx.accum_err;
 }
@@ -281,6 +327,21 @@ static const struct drm_display_mode shenchao_pt060jc_mode = {
 	.type = DRM_MODE_TYPE_DRIVER,
 };
 
+static const struct drm_display_mode txd_x00td_td4310_mode = {
+	.clock = (1080 + 102 + 2 + 60) * (2160 + 4 + 2 + 33) * 60 / 1000,
+	.hdisplay = 1080,
+	.hsync_start = 1080 + 102,
+	.hsync_end = 1080 + 102 + 2,
+	.htotal = 1080 + 102 + 2 + 60,
+	.vdisplay = 2160,
+	.vsync_start = 2160 + 4,
+	.vsync_end = 2160 + 4 + 2,
+	.vtotal = 2160 + 4 + 2 + 33,
+	.width_mm = 68,
+	.height_mm = 136,
+	.type = DRM_MODE_TYPE_DRIVER,
+};
+
 static const struct synaptics_td4310_variant syna_td4310_desc = {
 	.mode = &synaptics_td4310_mode,
 	.mode_flags = MIPI_DSI_MODE_VIDEO | MIPI_DSI_MODE_VIDEO_BURST |
@@ -309,10 +370,20 @@ static const struct synaptics_td4310_variant shenchao_pt060jc_desc = {
 	.init = tianma_td4310_init,
 };
 
+static const struct synaptics_td4310_variant txd_x00td_td4310_desc = {
+	.mode = &txd_x00td_td4310_mode,
+	.mode_flags = MIPI_DSI_MODE_VIDEO | MIPI_DSI_MODE_VIDEO_HSE |
+		      MIPI_DSI_CLOCK_NON_CONTINUOUS,
+	.delay_ms_display_off = 50,
+	.reset = txd_x00td_td4310_reset,
+	.init = txd_x00td_td4310_init,
+};
+
 static const struct of_device_id synaptics_td4310_of_match[] = {
 	{ .compatible = "syna,td4310", .data = &syna_td4310_desc },
 	{ .compatible = "tianma,tl060fvms47-00", .data = &tianma_tl060fvms47_desc },
 	{ .compatible = "shenchao,pt060jc-04n", .data = &shenchao_pt060jc_desc },
+	{ .compatible = "txd,td4310-x00td", .data = &txd_x00td_td4310_desc },
 	{ /* sentinel */ }
 };
 MODULE_DEVICE_TABLE(of, synaptics_td4310_of_match);
