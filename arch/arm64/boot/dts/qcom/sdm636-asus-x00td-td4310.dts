@@ -1,0 +1,50 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * Copyright (c) 2022, Aboothahir U <aboothahirpkd@gmail.com>
+ */
+
+/dts-v1/;
+
+#include "sdm636-asus-x00td-common.dtsi"
+
+/ {
+	model = "Asus Zenfone Max Pro M1 (Synaptics TD4310)";
+	compatible = "asus,x00td-td4310", "qcom,sdm636";
+};
+
+&blsp_i2c4 {
+	touchscreen@70 {
+		compatible = "syna,rmi4-i2c";
+		reg = <0x70>;
+
+		#address-cells = <1>;
+		#size-cells = <0>;
+		interrupts-extended = <&tlmm 67 IRQ_TYPE_EDGE_FALLING>;
+
+		pinctrl-names = "default", "sleep";
+		pinctrl-0 = <&ts_pins_active>;
+		pinctrl-1 = <&ts_int_sleep &ts_rst_sleep>;
+
+		vdd-supply = <&vreg_l3b_3p3>;
+		vio-supply = <&vreg_l11a_1p8>;
+
+		panel = <&panel>;
+
+		syna,reset-delay-ms = <200>;
+		syna,startup-delay-ms = <200>;
+
+		rmi4-f01@1 {
+			reg = <0x01>;
+			syna,nosleep-mode = <1>;
+		};
+
+		rmi4-f12@12 {
+			reg = <0x12>;
+			syna,sensor-type = <1>;
+		};
+	};
+};
+
+&panel {
+	compatible = "txd,td4310-x00td";
+};
