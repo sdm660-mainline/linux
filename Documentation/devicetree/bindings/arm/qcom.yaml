@@ -970,7 +970,8 @@ properties:
       - items:
           - enum:
               - sony,mermaid-row
-              - asus,x00td
+              - asus,x00td-nt36672a
+              - asus,x00td-td4310
               - lenovo,sprout
               - xiaomi,tulip
               - xiaomi,whyred-shenchao
