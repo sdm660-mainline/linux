@@ -65,7 +65,6 @@
 			debounce-interval = <15>;
 		};
 	};
-
 	reserved-memory {
 		#address-cells = <2>;
 		#size-cells = <2>;
@@ -225,7 +224,23 @@
 };
 
 &blsp_i2c7 { /* for P/L Sensor */
+
 	status = "okay";
+
+	light-sensor@48 {
+		compatible = "sensortek,stk3310";
+		reg = <0x48>;
+		interrupt-parent = <&tlmm>;
+		interrupts = <45 IRQ_TYPE_EDGE_FALLING>;
+
+		vdd-supply = <&vreg_l3b_3p3>;
+		vio-supply = <&vreg_l14a_1p8>;
+
+		pinctrl-names = "default";
+		pinctrl-0 = <&proximity_int_default>;
+
+		proximity-near-level = <120>;
+	};
 };
 
 &mdss {
@@ -499,6 +514,7 @@
 			regulator-min-microvolt = <1710000>;
 			regulator-max-microvolt = <1900000>;
 			regulator-enable-ramp-delay = <250>;
+			regulator-always-on;
 		};
 
 		vreg_l15a_1p8: l15 {
@@ -578,9 +594,10 @@
 		};
 
 		vreg_l3b_3p3: l3 {
-			regulator-min-microvolt = <1700000>;
+			regulator-min-microvolt = <2850000>;
 			regulator-max-microvolt = <3300000>;
 			regulator-enable-ramp-delay = <250>;
+			regulator-system-load = <100000>;
 			regulator-allow-set-load;
 			regulator-always-on;
 		};
@@ -682,6 +699,12 @@
 		function = "gpio";
 		drive-strength = <2>;
 		bias-disable;
+	};
+	proximity_int_default: proximity-int-default-state {
+		pins = "gpio45";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-pull-up;
 	};
 };
 
