@@ -15,13 +15,15 @@ allOf:
 properties:
   compatible:
     enum:
+      - tianma,tl060fvms47-00
       - tianma,td4310-xiaomi-whyred
+      - shenchao,pt060jc-04n
 
   reg:
     maxItems: 1
 
   reset-gpios:
-    description: specifies a GPIO used for the rest pin
+    description: specifies a GPIO used for the reset pin
 
   backlight:
     description: phandle of the backlight device attached to the panel
@@ -29,11 +31,11 @@ properties:
   vddio-supply:
     description: phandle of the regulator that provides the supply for IO lines
 
-  vsp-supply:
-    description: phandle of the positive boost supply regulator
-
-  vsn-supply:
+  vddneg-supply:
     description: phandle of the negative boost supply regulator
+
+  vddpos-supply:
+    description: phandle of the positive boost supply regulator
 
   port: true
   rotation: true
