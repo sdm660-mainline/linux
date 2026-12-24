@@ -816,7 +816,8 @@ properties:
               - sony,mermaid-row
               - asus,x00td
               - xiaomi,tulip
-              - xiaomi,whyred
+              - xiaomi,whyred-shenchao
+              - xiaomi,whyred-tianma
               - motorola,beckham
               - bbry,luna-boe
               - bbry,luna-syna
