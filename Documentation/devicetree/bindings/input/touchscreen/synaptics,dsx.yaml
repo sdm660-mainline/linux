@@ -1,0 +1,113 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/input/touchscreen/synaptics,dsx.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: Synaptics DSX TDDI Touchscreen
+
+maintainers:
+  - Alaa <alahus2591@gmail.com>
+
+description:
+  Synaptics DSX touch controllers integrated with a display panel (TDDI).
+  These controllers need DSX-specific initialization and are connected
+  over I2C.
+
+properties:
+  compatible:
+    const: synaptics,dsx
+
+  reg:
+    maxItems: 1
+
+  synaptics,irq-gpios:
+    description: GPIO connected to the ATTN interrupt line
+    maxItems: 1
+
+  synaptics,irq-flags:
+    description: IRQ trigger flags for the ATTN interrupt line
+    $ref: /schemas/types.yaml#/definitions/uint32
+
+  synaptics,reset-gpios:
+    description: GPIO connected to the reset line
+    maxItems: 1
+
+  synaptics,power-gpios:
+    description: GPIO connected to the power enable line
+    maxItems: 1
+
+  synaptics,pwr-reg-name:
+    description: Name of the power regulator
+    $ref: /schemas/types.yaml#/definitions/string
+
+  synaptics,bus-reg-name:
+    description: Name of the bus pull-up regulator
+    $ref: /schemas/types.yaml#/definitions/string
+
+  vio-supply:
+    description: I/O power supply
+
+  synaptics,power-delay-ms:
+    description: Delay after enabling power before touching the device
+
+  synaptics,reset-active-ms:
+    description: Time the reset line is held active
+
+  synaptics,reset-delay-ms:
+    description: Delay after releasing reset
+
+  synaptics,max-y-for-2d:
+    description: Maximum Y coordinate for 2D touch reporting
+    $ref: /schemas/types.yaml#/definitions/uint32
+
+  synaptics,swap-axes:
+    description: Swap X and Y axes
+    type: boolean
+
+  synaptics,x-flip:
+    description: Flip X axis
+    type: boolean
+
+  synaptics,y-flip:
+    description: Flip Y axis
+    type: boolean
+
+  synaptics,ub-i2c-addr:
+    description: I2C address of the bootloader update mode
+    $ref: /schemas/types.yaml#/definitions/uint32
+
+dependencies:
+  synaptics,reset-gpios: ["synaptics,reset-active-ms"]
+
+required:
+  - compatible
+  - reg
+  - synaptics,irq-gpios
+  - synaptics,irq-flags
+
+additionalProperties: false
+
+examples:
+  - |
+    #include <dt-bindings/gpio/gpio.h>
+    #include <dt-bindings/interrupt-controller/irq.h>
+
+    i2c {
+        #address-cells = <1>;
+        #size-cells = <0>;
+
+        touchscreen@20 {
+            compatible = "synaptics,dsx";
+            reg = <0x20>;
+
+            synaptics,irq-gpios = <&tlmm 67 GPIO_ACTIVE_HIGH>;
+            synaptics,irq-flags = <IRQ_TYPE_EDGE_FALLING>;
+            synaptics,reset-gpios = <&tlmm 66 GPIO_ACTIVE_HIGH>;
+            synaptics,reset-active-ms = <10>;
+            synaptics,reset-delay-ms = <200>;
+            synaptics,power-delay-ms = <200>;
+            synaptics,pwr-reg-name = "vio";
+            vio-supply = <&vreg_l11a_1p8>;
+        };
+    };
