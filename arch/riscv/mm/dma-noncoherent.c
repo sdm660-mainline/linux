@@ -123,6 +123,7 @@ void arch_dma_prep_coherent(struct page *page, size_t size)
 		noncoherent_cache_ops.wback_inv(page_to_phys(page), size);
 		return;
 	}
+EXPORT_SYMBOL_GPL(arch_dma_prep_coherent);
 #endif
 
 	ALT_CMO_OP(FLUSH, flush_addr, size, riscv_cbom_block_size);

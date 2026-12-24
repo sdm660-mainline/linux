@@ -37,6 +37,7 @@ void arch_dma_prep_coherent(struct page *page, size_t size)
 
 	dcache_clean_poc(start, start + size);
 }
+EXPORT_SYMBOL_GPL(arch_dma_prep_coherent);
 
 void arch_setup_dma_ops(struct device *dev, bool coherent)
 {

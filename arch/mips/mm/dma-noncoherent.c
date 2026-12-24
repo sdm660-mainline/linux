@@ -48,6 +48,7 @@ void arch_dma_prep_coherent(struct page *page, size_t size)
 {
 	dma_cache_wback_inv((unsigned long)page_address(page), size);
 }
+EXPORT_SYMBOL_GPL(arch_dma_prep_coherent);
 
 void *arch_dma_set_uncached(void *addr, size_t size)
 {
