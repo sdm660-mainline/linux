@@ -62,6 +62,17 @@ void ipa_interrupt_enable(struct ipa *ipa, enum ipa_irq_id ipa_irq);
 void ipa_interrupt_disable(struct ipa *ipa, enum ipa_irq_id ipa_irq);
 
 /**
+ * ipa_interrupt_uc_quiesce() - Quiesce the microcontroller interrupts
+ * @ipa:	IPA pointer
+ *
+ * Masks the two microcontroller interrupt types and waits for any
+ * in-flight IPA IRQ handler to complete.  The UC response handler
+ * signals the QMI layer, so this must be called before tearing down
+ * the QMI handles.
+ */
+void ipa_interrupt_uc_quiesce(struct ipa *ipa);
+
+/**
  * ipa_interrupt_irq_enable() - Enable IPA interrupts
  * @ipa:	IPA pointer
  *

@@ -36,14 +36,27 @@ struct ipa_mem_data;
  * - a region's offset is defined to be *past* all "canary" values
  * - offset must be large enough to account for all canaries
  * - a region's size may be zero, but may still have canaries
- * - all offsets must be 8-byte aligned
- * - most sizes must be a multiple of 8
+ * - all offsets must be 8-byte aligned (4-byte on IPA v2.x)
+ * - most sizes must be a multiple of 8 (4 on IPA v2.x)
  * - modem memory size must be a multiple of 4
  * - the microcontroller ring offset must be a multiple of 1024
  */
 
 /* The maximum allowed size for any memory region */
 #define IPA_MEM_MAX	(2 * PAGE_SIZE)
+
+/* Size of the IPA v2.x system (DRAM) header table */
+#define IPA_SYSTEM_HDR_SIZE	2048
+
+/* Base of the firmware-reserved IPA v2.x system table window in DRAM.
+ *
+ * Nothing in the vendor sources documents this address (all vendor
+ * tables are allocated dynamically), but it matches an SMMU context
+ * fault observed on SDM660 during the initial v2.x porting: the
+ * hardware walks this IOVA range, 0xfd900000 was the faulting
+ * address, and mapping the window here stopped the faults.
+ */
+#define IPA_V2_SYSTEM_WINDOW	0xfd900000
 
 /* IPA-resident memory region ids */
 enum ipa_mem_id {
@@ -61,6 +74,7 @@ enum ipa_mem_id {
 	IPA_MEM_AP_HEADER,		/* 0 canaries, optional */
 	IPA_MEM_MODEM_PROC_CTX,		/* 2 canaries */
 	IPA_MEM_AP_PROC_CTX,		/* 0 canaries */
+	IPA_MEM_ZIP,			/* 1 canary (IPA v2.6L) */
 	IPA_MEM_MODEM,			/* 0/2 canaries */
 	IPA_MEM_UC_EVENT_RING,		/* 1 canary, optional */
 	IPA_MEM_PDN_CONFIG,		/* 0/2 canaries (IPA v4.0+) */

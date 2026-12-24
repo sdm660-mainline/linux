@@ -29,6 +29,7 @@ void arch_dma_prep_coherent(struct page *page, size_t size)
 	 */
 	dma_cache_wback_inv(page_to_phys(page), size);
 }
+EXPORT_SYMBOL_GPL(arch_dma_prep_coherent);
 
 /*
  * Cache operations depending on function and direction argument, inspired by

@@ -4,6 +4,7 @@
  * Copyright (C) 2018-2024 Linaro Ltd.
  */
 
+#include <linux/bitmap.h>
 #include <linux/bug.h>
 #include <linux/firmware.h>
 #include <linux/io.h>
@@ -115,7 +116,7 @@ int ipa_setup(struct ipa *ipa)
 	struct device *dev = ipa->dev;
 	int ret;
 
-	ret = gsi_setup(&ipa->gsi);
+	ret = ipa_dma_setup(&ipa->dma_subsys);
 	if (ret)
 		return ret;
 
@@ -165,7 +166,7 @@ err_command_disable:
 	ipa_endpoint_disable_one(command_endpoint);
 err_endpoint_teardown:
 	ipa_endpoint_teardown(ipa);
-	gsi_teardown(&ipa->gsi);
+	ipa_dma_teardown(&ipa->dma_subsys);
 
 	return ret;
 }
@@ -189,7 +190,7 @@ static void ipa_teardown(struct ipa *ipa)
 	command_endpoint = ipa->name_map[IPA_ENDPOINT_AP_COMMAND_TX];
 	ipa_endpoint_disable_one(command_endpoint);
 	ipa_endpoint_teardown(ipa);
-	gsi_teardown(&ipa->gsi);
+	ipa_dma_teardown(&ipa->dma_subsys);
 }
 
 static void
@@ -494,6 +495,34 @@ static void ipa_hardware_dcd_deconfig(struct ipa *ipa)
  */
 static void ipa_hardware_config(struct ipa *ipa, const struct ipa_data *data)
 {
+	const struct reg *reg;
+	u32 val;
+
+	/* IPA v2.x requires a software reset and the core clock enabled */
+	if (ipa->version <= IPA_VERSION_2_6L) {
+		reg = ipa_reg(ipa, COMP_SW_RESET);
+		iowrite32(1, ipa->reg_virt + reg_offset(reg));
+		iowrite32(0, ipa->reg_virt + reg_offset(reg));
+
+		/* The vendor stack enables both the core and the 2x DCMP
+		 * clock here, i.e. it writes 0x11 rather than 0x01.
+		 */
+		reg = ipa_reg(ipa, COMP_CFG);
+		val = reg_encode(reg, COMP_CFG_ENABLE, 1);
+		val |= reg_encode(reg, IPA_DCMP_FAST_CLK_EN, 1);
+		iowrite32(val, ipa->reg_virt + reg_offset(reg));
+
+		ipa_hardware_config_bcr(ipa, data);
+
+		/* Program the aggregation timer granularity; it is 0
+		 * after reset, and the endpoint configuration assumes
+		 * IPA_AGGR_GRANULARITY.
+		 */
+		ipa_hardware_config_timing(ipa);
+
+		return;
+	}
+
 	ipa_hardware_config_bcr(ipa, data);
 	ipa_hardware_config_tx(ipa);
 	ipa_hardware_config_clkon(ipa);
@@ -513,7 +542,50 @@ static void ipa_hardware_config(struct ipa *ipa, const struct ipa_data *data)
 static void ipa_hardware_deconfig(struct ipa *ipa)
 {
 	/* Mostly we just leave things as we set them. */
-	ipa_hardware_dcd_deconfig(ipa);
+	if (ipa->version > IPA_VERSION_2_6L)
+		ipa_hardware_dcd_deconfig(ipa);
+}
+
+/* On IPA v2.6L the V2_ENABLED_PIPES register reports the number of IPA
+ * pipes implemented in hardware; the vendor stack reads it to obtain its
+ * ipa_num_pipes value.  Validate the endpoint IDs from configuration data
+ * against it instead of trusting them blindly.
+ */
+static int ipa_v2_pipe_count_check(struct ipa *ipa)
+{
+	const struct reg *reg;
+	u32 endpoint_id;
+	u32 pipe_count;
+	u32 max_id = 0;
+	int ret = 0;
+
+	if (ipa->version != IPA_VERSION_2_6L)
+		return 0;
+
+	reg = ipa_reg(ipa, V2_ENABLED_PIPES);
+	pipe_count = ioread32(ipa->reg_virt + reg_offset(reg));
+	if (!pipe_count) {
+		dev_err(ipa->dev, "IPA reports zero pipes implemented\n");
+		return -EINVAL;
+	}
+
+	for_each_set_bit(endpoint_id, ipa->defined, ipa->endpoint_count) {
+		u32 id = ipa->endpoint[endpoint_id].endpoint_id;
+
+		if (id > max_id)
+			max_id = id;
+	}
+
+	/* Per-pipe registers are indexed by endpoint ID, so that is
+	 * what must fit within the hardware pipe count.
+	 */
+	if (max_id >= pipe_count) {
+		dev_err(ipa->dev, "endpoint %u out of range (hardware has %u pipes)\n",
+			max_id, pipe_count);
+		ret = -EINVAL;
+	}
+
+	return ret;
 }
 
 /**
@@ -528,6 +600,10 @@ static int ipa_config(struct ipa *ipa, const struct ipa_data *data)
 	int ret;
 
 	ipa_hardware_config(ipa, data);
+
+	ret = ipa_v2_pipe_count_check(ipa);
+	if (ret)
+		goto err_hardware_deconfig;
 
 	ret = ipa_mem_config(ipa);
 	if (ret)
@@ -640,6 +716,18 @@ out_release_firmware:
 }
 
 static const struct of_device_id ipa_match[] = {
+	{
+		.compatible	= "qcom,msm8996-ipa",
+		.data		= &ipa_data_v2_5,
+	},
+	{
+		.compatible	= "qcom,msm8953-ipa",
+		.data		= &ipa_data_v2_6L,
+	},
+	{
+		.compatible	= "qcom,sdm630-ipa",
+		.data		= &ipa_data_v2_6L,
+	},
 	{
 		.compatible	= "qcom,msm8998-ipa",
 		.data		= &ipa_data_v3_1,
@@ -814,7 +902,14 @@ static int ipa_probe(struct platform_device *pdev)
 		return -EINVAL;
 	}
 
-	loader = ipa_firmware_loader(dev);
+	/* IPA v2.x (BAM) has no GSI firmware to load; the loader
+	 * specification is irrelevant, so don't even look it up.
+	 */
+	if (IPA_HAS_GSI(data->version))
+		loader = ipa_firmware_loader(dev);
+	else
+		loader = IPA_LOADER_SKIP;
+
 	if (loader == IPA_LOADER_INVALID)
 		return -EINVAL;
 	if (loader == IPA_LOADER_DEFER)
@@ -849,6 +944,8 @@ static int ipa_probe(struct platform_device *pdev)
 	ipa->power = power;
 	ipa->version = data->version;
 	ipa->modem_route_count = data->modem_route_count;
+	mutex_init(&ipa->cmd_lock);
+	mutex_init(&ipa->uc_lock);
 	init_completion(&ipa->completion);
 
 	ret = ipa_reg_init(ipa, pdev);
@@ -863,15 +960,19 @@ static int ipa_probe(struct platform_device *pdev)
 	if (ret)
 		goto err_mem_exit;
 
-	ret = gsi_init(&ipa->gsi, pdev, ipa->version, data->endpoint_count,
-		       data->endpoint_data);
+	if (IPA_HAS_GSI(ipa->version))
+		ret = gsi_init(&ipa->dma_subsys, pdev, ipa->version,
+			       data->endpoint_count, data->endpoint_data);
+	else
+		ret = bam_init(&ipa->dma_subsys, pdev, ipa->version,
+			       data->endpoint_count, data->endpoint_data);
 	if (ret)
 		goto err_mem_exit;
 
 	/* Result is a non-zero mask of endpoints that support filtering */
 	ret = ipa_endpoint_init(ipa, data->endpoint_count, data->endpoint_data);
 	if (ret)
-		goto err_gsi_exit;
+		goto err_dma_exit;
 
 	ret = ipa_table_init(ipa);
 	if (ret)
@@ -923,8 +1024,8 @@ err_table_exit:
 	ipa_table_exit(ipa);
 err_endpoint_exit:
 	ipa_endpoint_exit(ipa);
-err_gsi_exit:
-	gsi_exit(&ipa->gsi);
+err_dma_exit:
+	ipa_dma_exit(&ipa->dma_subsys);
 err_mem_exit:
 	ipa_mem_exit(ipa);
 err_reg_exit:
@@ -963,6 +1064,19 @@ static void ipa_remove(struct platform_device *pdev)
 	if (WARN_ON(ret < 0))
 		goto out_power_put;
 
+	/* Quiesce the microcontroller interrupts before stopping the modem:
+	 * on v2.x the UC response handler is the only source of uc_ready, and
+	 * a response interrupt landing later would reach the released QMI
+	 * handles - or restart the netdev after ipa_modem_stop() below,
+	 * leaving it pointing at the freed IPA structure.  Masking alone is
+	 * not enough (an already-running ipa_isr_thread() can still dispatch
+	 * a UC interrupt), so quiesce also waits for in-flight handlers;
+	 * with the modem still running, a racing ipa_modem_start() cannot
+	 * get past its state check.  ipa_uc_deconfig() runs later and
+	 * tolerates the interrupts already being masked.
+	 */
+	ipa_interrupt_uc_quiesce(ipa);
+
 	if (ipa->setup_complete) {
 		ret = ipa_modem_stop(ipa);
 		/* If starting or stopping is in progress, try once more */
@@ -990,7 +1104,7 @@ out_power_put:
 	ipa_smp2p_exit(ipa);
 	ipa_table_exit(ipa);
 	ipa_endpoint_exit(ipa);
-	gsi_exit(&ipa->gsi);
+	ipa_dma_exit(&ipa->dma_subsys);
 	ipa_mem_exit(ipa);
 	ipa_reg_exit(ipa);
 	kfree(ipa);

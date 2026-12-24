@@ -1544,7 +1544,14 @@ static struct iommu_group *arm_smmu_device_group(struct device *dev)
 			return ERR_PTR(-EINVAL);
 		}
 
-		group = smmu->s2crs[idx].group;
+		/* Do not clobber a found group with NULL from an
+		 * ungrouped stream ID: a device with one grouped and
+		 * one ungrouped SID would otherwise lose its group
+		 * and get a second one, reprogamming the shared
+		 * context bank.
+		 */
+		if (smmu->s2crs[idx].group)
+			group = smmu->s2crs[idx].group;
 	}
 
 	if (group) {

@@ -66,6 +66,7 @@ void arch_dma_prep_coherent(struct page *page, size_t size)
 
 	flush_dcache_range(start, start + size);
 }
+EXPORT_SYMBOL_GPL(arch_dma_prep_coherent);
 
 void *arch_dma_set_uncached(void *ptr, size_t size)
 {
