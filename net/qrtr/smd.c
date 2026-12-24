@@ -167,7 +167,7 @@ static int qcom_smd_qrtr_add_device(struct qrtr_endpoint *parent, unsigned int n
 	struct qrtr_smd_dev *qsdev = container_of(parent, struct qrtr_smd_dev, ep);
 	struct qrtr_new_server *new_server;
 
-	new_server = devm_kzalloc(qsdev->dev, sizeof(struct qrtr_new_server), GFP_KERNEL);
+	new_server = devm_kzalloc(qsdev->dev, sizeof(struct qrtr_new_server), GFP_ATOMIC);
 	if (!new_server)
 		return -ENOMEM;
 
@@ -188,7 +188,7 @@ static int qcom_smd_qrtr_del_device(struct qrtr_endpoint *parent, unsigned int p
 	struct qrtr_smd_dev *qsdev = container_of(parent, struct qrtr_smd_dev, ep);
 	struct qrtr_del_server *del_server;
 
-	del_server = devm_kzalloc(qsdev->dev, sizeof(struct qrtr_del_server), GFP_KERNEL);
+	del_server = devm_kzalloc(qsdev->dev, sizeof(struct qrtr_del_server), GFP_ATOMIC);
 	if (!del_server)
 		return -ENOMEM;
 
