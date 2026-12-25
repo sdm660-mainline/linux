@@ -1,0 +1,44 @@
+// SPDX-License-Identifier: GPL-2.0-only
+// SPDX-FileCopyrightText: 2026 Kulesha Evgeniy <voovdop@gmail.com>
+
+/dts-v1/;
+
+#include "sdm636-xiaomi-whyred-common.dtsi"
+
+/ {
+	model = "Xiaomi Redmi Note 5 Pro (Shenchao)";
+	compatible = "xiaomi,whyred-shenchao", "qcom,sdm636";
+	qcom,msm-id = <0x159 0x0>;
+	qcom,board-id = <0x30008 0x0 0x10008 0x0>;
+	qcom,pmic-id = <0x1001b 0x101011a 0x0 0x0
+			0x1001b 0x201011a 0x0 0x0
+			0x1001b 0x102001a 0x0 0x0>;
+};
+
+&panel {
+	compatible = "shenchao,pt060jc-04n";
+};
+
+&touchscreen {
+	compatible = "syna,rmi4-i2c";
+
+	#address-cells = <1>;
+	#size-cells = <0>;
+	interrupts-extended = <&tlmm 67 IRQ_TYPE_EDGE_FALLING>;
+
+	/* Needs to be powered on/off in sync with the panel. */
+	panel = <&panel>;
+
+	syna,reset-delay-ms = <200>;
+	syna,startup-delay-ms = <200>;
+
+	rmi4-f01@1 {
+		reg = <0x01>;
+		syna,nosleep-mode = <1>;
+	};
+
+	rmi4-f11@11 {
+		reg = <0x11>;
+		syna,sensor-type = <1>;
+	};
+};

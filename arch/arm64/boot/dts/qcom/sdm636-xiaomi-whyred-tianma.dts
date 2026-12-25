@@ -1,0 +1,34 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-FileCopyrightText: 2025 Mathesh Velayudan <123v.mathesh@gmail.com>
+// SPDX-FileCopyrightText: 2025 Alexey Minnekhanov <alexeymin@postmarketos.org>
+
+/dts-v1/;
+
+#include "sdm636-xiaomi-whyred-common.dtsi"
+
+/ {
+	model = "Xiaomi Redmi Note 5 Pro (Tianma)";
+	compatible = "xiaomi,whyred-tianma", "qcom,sdm636";
+	qcom,msm-id = <0x159 0x0>;
+	qcom,board-id = <0x30008 0x0 0x10008 0x0>;
+	qcom,pmic-id = <0x1001b 0x101011a 0x0 0x0
+			0x1001b 0x201011a 0x0 0x0
+			0x1001b 0x102001a 0x0 0x0>;
+};
+
+&panel {
+	compatible = "tianma,tl060fvms47-00";
+};
+
+&touchscreen {
+	compatible = "synaptics,dsx";
+
+	synaptics,pwr-reg-name = "vio";
+
+	synaptics,irq-gpios = <&tlmm 67 GPIO_ACTIVE_HIGH>;
+	synaptics,irq-flags = <IRQ_TYPE_EDGE_FALLING>;
+	synaptics,reset-gpios = <&tlmm 66 GPIO_ACTIVE_LOW>;
+	synaptics,reset-active-ms = <10>;
+	synaptics,reset-delay-ms = <200>;
+	synaptics,power-delay-ms = <200>;
+};
