@@ -2,11 +2,15 @@
 // Copyright (c) 2025 Alexey Minnekhanov <alexeymin@postmarketos.org>
 // Generated with linux-mdss-dsi-panel-driver-generator from vendor device tree
 //   Copyright (c) 2013, The Linux Foundation. All rights reserved.
+// Shenchao PT060JC-04N variant based on the 7.3.6 multi-panel driver
+//   Copyright (c) 2026 Kulesha Evgeniy <voovdop@gmail.com>
 
 #include <linux/delay.h>
 #include <linux/gpio/consumer.h>
 #include <linux/mod_devicetable.h>
 #include <linux/module.h>
+#include <linux/of.h>
+#include <linux/property.h>
 #include <linux/regulator/consumer.h>
 
 #include <video/mipi_display.h>
@@ -16,17 +20,24 @@
 #include <drm/drm_panel.h>
 #include <drm/drm_probe_helper.h>
 
+struct td4310_variant {
+	const struct drm_display_mode *mode;
+	unsigned long mode_flags;
+	unsigned int delay_ms_display_off;
+};
+
 struct td4310_tianma {
 	struct drm_panel panel;
 	struct mipi_dsi_device *dsi;
 	struct gpio_desc *reset_gpio;
 	struct regulator_bulk_data *supplies;
+	const struct td4310_variant *desc;
 };
 
 static const struct regulator_bulk_data td4310_tianma_supplies[] = {
 	{ .supply = "vddio" },
-	{ .supply = "vsn" },
-	{ .supply = "vsp" },
+	{ .supply = "vddneg" },
+	{ .supply = "vddpos" },
 };
 
 static inline struct td4310_tianma *to_td4310_tianma(struct drm_panel *panel)
@@ -82,7 +93,7 @@ static int td4310_tianma_off(struct td4310_tianma *ctx)
 	ctx->dsi->mode_flags &= ~MIPI_DSI_MODE_LPM;
 
 	mipi_dsi_dcs_set_display_off_multi(&dsi_ctx);
-	mipi_dsi_msleep(&dsi_ctx, 20);
+	mipi_dsi_msleep(&dsi_ctx, ctx->desc->delay_ms_display_off);
 	mipi_dsi_dcs_enter_sleep_mode_multi(&dsi_ctx);
 	mipi_dsi_msleep(&dsi_ctx, 120);
 
@@ -145,10 +156,41 @@ static const struct drm_display_mode td4310_tianma_mode = {
 	.type = DRM_MODE_TYPE_DRIVER,
 };
 
+static const struct drm_display_mode td4310_shenchao_mode = {
+	.clock = (1080 + 130 + 12 + 16) * (2160 + 8 + 10 + 50) * 60 / 1000,
+	.hdisplay = 1080,
+	.hsync_start = 1080 + 130,
+	.hsync_end = 1080 + 130 + 12,
+	.htotal = 1080 + 130 + 12 + 16,
+	.vdisplay = 2160,
+	.vsync_start = 2160 + 8,
+	.vsync_end = 2160 + 8 + 10,
+	.vtotal = 2160 + 8 + 10 + 50,
+	.width_mm = 68,
+	.height_mm = 136,
+	.type = DRM_MODE_TYPE_DRIVER,
+};
+
+static const struct td4310_variant td4310_tianma_variant = {
+	.mode = &td4310_tianma_mode,
+	.mode_flags = MIPI_DSI_MODE_VIDEO | MIPI_DSI_MODE_VIDEO_BURST |
+		      MIPI_DSI_CLOCK_NON_CONTINUOUS,
+	.delay_ms_display_off = 20,
+};
+
+static const struct td4310_variant td4310_shenchao_variant = {
+	.mode = &td4310_shenchao_mode,
+	.mode_flags = MIPI_DSI_MODE_VIDEO | MIPI_DSI_MODE_VIDEO_BURST |
+		      MIPI_DSI_CLOCK_NON_CONTINUOUS,
+	.delay_ms_display_off = 20,
+};
+
 static int td4310_tianma_get_modes(struct drm_panel *panel,
 				   struct drm_connector *connector)
 {
-	return drm_connector_helper_get_modes_fixed(connector, &td4310_tianma_mode);
+	struct td4310_tianma *ctx = to_td4310_tianma(panel);
+
+	return drm_connector_helper_get_modes_fixed(connector, ctx->desc->mode);
 }
 
 static const struct drm_panel_funcs td4310_tianma_panel_funcs = {
@@ -169,10 +211,16 @@ static int td4310_tianma_probe(struct mipi_dsi_device *dsi)
 	if (IS_ERR(ctx))
 		return PTR_ERR(ctx);
 
+	ctx->desc = device_get_match_data(dev);
+	if (!ctx->desc)
+		return -ENODEV;
+
 	ret = devm_regulator_bulk_get_const(dev,
 					    ARRAY_SIZE(td4310_tianma_supplies),
 					    td4310_tianma_supplies,
 					    &ctx->supplies);
+	if (ret < 0)
+		return dev_err_probe(dev, ret, "Failed to get regulators\n");
 
 	ctx->reset_gpio = devm_gpiod_get(dev, "reset", GPIOD_OUT_HIGH);
 	if (IS_ERR(ctx->reset_gpio))
@@ -184,8 +232,7 @@ static int td4310_tianma_probe(struct mipi_dsi_device *dsi)
 
 	dsi->lanes = 4;
 	dsi->format = MIPI_DSI_FMT_RGB888;
-	dsi->mode_flags = MIPI_DSI_MODE_VIDEO | MIPI_DSI_MODE_VIDEO_BURST |
-			  MIPI_DSI_CLOCK_NON_CONTINUOUS;
+	dsi->mode_flags = ctx->desc->mode_flags;
 
 	ctx->panel.prepare_prev_first = true;
 
@@ -217,7 +264,9 @@ static void td4310_tianma_remove(struct mipi_dsi_device *dsi)
 }
 
 static const struct of_device_id td4310_tianma_of_match[] = {
-	{ .compatible = "tianma,td4310-xiaomi-whyred" },
+	{ .compatible = "tianma,tl060fvms47-00", .data = &td4310_tianma_variant },
+	{ .compatible = "tianma,td4310-xiaomi-whyred", .data = &td4310_tianma_variant },
+	{ .compatible = "shenchao,pt060jc-04n", .data = &td4310_shenchao_variant },
 	{ /* sentinel */ }
 };
 MODULE_DEVICE_TABLE(of, td4310_tianma_of_match);
@@ -233,5 +282,6 @@ static struct mipi_dsi_driver td4310_tianma_driver = {
 module_mipi_dsi_driver(td4310_tianma_driver);
 
 MODULE_AUTHOR("Alexey Minnekhanov <alexeymin@postmarketos.org>");
-MODULE_DESCRIPTION("DRM driver for Tianma TD4310 video mode DSI panel");
+MODULE_AUTHOR("Kulesha Evgeniy <voovdop@gmail.com>");
+MODULE_DESCRIPTION("DRM driver for Tianma/Shenchao TD4310 video mode DSI panels");
 MODULE_LICENSE("GPL");
