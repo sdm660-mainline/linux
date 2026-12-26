@@ -413,3 +413,8 @@
 
 	status = "okay";
 };
+
+&venus {
+	firmware-name = "qcom/sdm630/motorola/payton/venus.mbn";
+	status = "okay";
+};
