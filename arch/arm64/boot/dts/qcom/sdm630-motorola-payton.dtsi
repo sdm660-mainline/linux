@@ -6,6 +6,7 @@
 #include <dt-bindings/arm/qcom,ids.h>
 #include <dt-bindings/gpio/gpio.h>
 #include <dt-bindings/input/input.h>
+#include <dt-bindings/clock/qcom,mmcc-sdm660.h>
 #include <dt-bindings/pinctrl/qcom,pmic-gpio.h>
 #include "sdm630.dtsi"
 #include "pm660.dtsi"
@@ -21,6 +22,7 @@
 
 	aliases {
 		serial0 = &blsp1_uart2;
+		serial1 = &blsp2_uart1;
 	};
 
 	chosen {
@@ -130,6 +132,91 @@
 		regulator-always-on;
 		regulator-boot-on;
 	};
+
+	cam_rear0_vana: cam-rear0-vana-regulator {
+		compatible = "regulator-fixed";
+		regulator-name = "cam_rear0_vana";
+		regulator-min-microvolt = <2800000>;
+		regulator-max-microvolt = <2800000>;
+		gpio = <&tlmm 51 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+		pinctrl-names = "default";
+		pinctrl-0 = <&cam_rear0_vana_default>;
+	};
+
+	cam_aux_front_vana: cam-aux-front-vana-regulator {
+		compatible = "regulator-fixed";
+		regulator-name = "cam_aux_front_vana";
+		regulator-min-microvolt = <2800000>;
+		regulator-max-microvolt = <2800000>;
+		gpio = <&tlmm 49 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+		pinctrl-names = "default";
+		pinctrl-0 = <&cam_aux_front_vana_default>;
+	};
+
+	cam0_vdig: cam0-vdig-regulator {
+		compatible = "regulator-fixed";
+		regulator-name = "cam0_vdig";
+		regulator-min-microvolt = <1050000>;
+		regulator-max-microvolt = <1050000>;
+		vin-supply = <&vreg_s5a_1p35>;
+		gpio = <&pm660l_gpios 4 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+		pinctrl-names = "default";
+		pinctrl-0 = <&cam0_vdig_default>;
+	};
+
+	cam1_vdig: cam1-vdig-regulator {
+		compatible = "regulator-fixed";
+		regulator-name = "cam1_vdig";
+		regulator-min-microvolt = <1200000>;
+		regulator-max-microvolt = <1200000>;
+		vin-supply = <&vreg_s5a_1p35>;
+		gpio = <&pm660l_gpios 3 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+		pinctrl-names = "default";
+		pinctrl-0 = <&cam1_vdig_default>;
+	};
+
+	cam2_vdig: cam2-vdig-regulator {
+		compatible = "regulator-fixed";
+		regulator-name = "cam2_vdig";
+		regulator-min-microvolt = <1050000>;
+		regulator-max-microvolt = <1050000>;
+		vin-supply = <&vreg_s5a_1p35>;
+		gpio = <&pm660l_gpios 8 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+		pinctrl-names = "default";
+		pinctrl-0 = <&cam2_vdig_default>;
+	};
+
+	wcn3990-pmu {
+		compatible = "qcom,wcn3990-pmu";
+
+		vddio-supply = <&vreg_pmu_io>;
+		vddxo-supply = <&vreg_pmu_xo>;
+		vddrf-supply = <&vreg_pmu_rf>;
+		vddch0-supply = <&vreg_pmu_ch0>;
+
+		regulators {
+			vreg_pmu_io: ldo0 {
+				regulator-name = "vreg_pmu_io";
+			};
+
+			vreg_pmu_xo: ldo1 {
+				regulator-name = "vreg_pmu_xo";
+			};
+
+			vreg_pmu_rf: ldo2 {
+				regulator-name = "vreg_pmu_rf";
+			};
+
+			vreg_pmu_ch0: ldo3 {
+				regulator-name = "vreg_pmu_ch0";
+			};
+		};
+	};
 };
 
 &adreno_gpu {
@@ -146,6 +233,20 @@
 
 &blsp1_uart2 {
 	status = "okay";
+};
+
+&blsp2_uart1 {
+	status = "okay";
+
+	bluetooth {
+		compatible = "qcom,wcn3990-bt";
+
+		vddio-supply = <&vreg_l13a_1p8>;
+		vddxo-supply = <&vreg_l9a_1p8>;
+		vddrf-supply = <&vreg_l6a_1p3>;
+		vddch0-supply = <&vreg_l19a_3p3>;
+		max-speed = <3200000>;
+	};
 };
 
 &mdss {
@@ -198,6 +299,27 @@
 };
 
 &pm660l_gpios {
+	cam1_vdig_default: cam1-vdig-default-state {
+		pins = "gpio3";
+		function = PMIC_GPIO_FUNC_NORMAL;
+		power-source = <0>;
+		bias-disable;
+	};
+
+	cam0_vdig_default: cam0-vdig-default-state {
+		pins = "gpio4";
+		function = PMIC_GPIO_FUNC_NORMAL;
+		power-source = <0>;
+		bias-disable;
+	};
+
+	cam2_vdig_default: cam2-vdig-default-state {
+		pins = "gpio8";
+		function = PMIC_GPIO_FUNC_NORMAL;
+		power-source = <0>;
+		bias-disable;
+	};
+
 	vol_up_default: vol-up-default-state {
 		pins = "gpio7";
 		function = PMIC_GPIO_FUNC_NORMAL;
@@ -268,6 +390,12 @@
 			regulator-allow-set-load;
 		};
 
+		vreg_l3b_2p8: l3 {
+			regulator-min-microvolt = <2800000>;
+			regulator-max-microvolt = <2800000>;
+			regulator-allow-set-load;
+		};
+
 		vreg_l4b_2p95: l4 {
 			regulator-min-microvolt = <1700000>;
 			regulator-max-microvolt = <2950000>;
@@ -295,6 +423,8 @@
 		compatible = "qcom,rpm-pm660-regulators";
 
 		vdd_s4-supply = <&vph_pwr>;
+		vdd_s5-supply = <&vph_pwr>;
+		vdd_l1_l6_l7-supply = <&vreg_s5a_1p35>;
 		vdd_l8_l9_l10_l11_l12_l13_l14-supply = <&vreg_s4a_2p04>;
 
 		vreg_l1a_1p225: l1 {
@@ -307,6 +437,12 @@
 			regulator-max-microvolt = <2040000>;
 		};
 
+		vreg_s5a_1p35: s5 {
+			regulator-min-microvolt = <1224000>;
+			regulator-max-microvolt = <1352000>;
+			regulator-always-on;
+		};
+
 		vreg_l5a_0p848: l5 {
 			regulator-min-microvolt = <848000>;
 			regulator-max-microvolt = <848000>;
@@ -315,6 +451,7 @@
 		vreg_l6a_1p3: l6 {
 			regulator-min-microvolt = <1200000>;
 			regulator-max-microvolt = <1370000>;
+			regulator-allow-set-load;
 		};
 
 		vreg_l8a_1p8: l8 {
@@ -326,6 +463,7 @@
 		vreg_l9a_1p8: l9 {
 			regulator-min-microvolt = <1750000>;
 			regulator-max-microvolt = <1900000>;
+			regulator-allow-set-load;
 		};
 
 		vreg_l10a_1p8: l10 {
@@ -339,9 +477,18 @@
 			regulator-max-microvolt = <1950000>;
 		};
 
+		/* Shared with LPDDR4 memory: must never be disabled */
+		vreg_l13a_1p8: l13 {
+			regulator-min-microvolt = <1780000>;
+			regulator-max-microvolt = <1950000>;
+			regulator-boot-on;
+			regulator-always-on;
+		};
+
 		vreg_l19a_3p3: l19 {
 			regulator-min-microvolt = <3200000>;
 			regulator-max-microvolt = <3400000>;
+			regulator-allow-set-load;
 		};
 	};
 };
@@ -369,6 +516,62 @@
 &tlmm {
 	/* blsp_spi1 */
 	gpio-reserved-ranges = <0 4>;
+
+	cam_mclk0_default: cam-mclk0-default-state {
+		pins = "gpio32";
+		function = "cam_mclk";
+		drive-strength = <6>;
+		bias-disable;
+	};
+
+	cam_mclk1_default: cam-mclk1-default-state {
+		pins = "gpio33";
+		function = "cam_mclk";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+	cam_mclk3_default: cam-mclk3-default-state {
+		pins = "gpio35";
+		function = "cam_mclk";
+		drive-strength = <6>;
+		bias-disable;
+	};
+
+	cam_rear0_reset_default: cam-rear0-reset-default-state {
+		pins = "gpio46";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+	cam_rear1_reset_default: cam-rear1-reset-default-state {
+		pins = "gpio47";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+	cam_aux_front_vana_default: cam-aux-front-vana-default-state {
+		pins = "gpio49";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+	cam_rear0_vana_default: cam-rear0-vana-default-state {
+		pins = "gpio51";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+	cam_front_reset_default: cam-front-reset-default-state {
+		pins = "gpio52";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+	};
 
 	panel_reset_active: panel-reset-active-state {
 		pins = "gpio53";
@@ -407,9 +610,158 @@
 
 &wifi {
 	vdd-0.8-cx-mx-supply = <&vreg_l5a_0p848>;
-	vdd-1.8-xo-supply = <&vreg_l9a_1p8>;
-	vdd-1.3-rfa-supply = <&vreg_l6a_1p3>;
-	vdd-3.3-ch0-supply = <&vreg_l19a_3p3>;
+	vdd-1.8-xo-supply = <&vreg_pmu_xo>;
+	vdd-1.3-rfa-supply = <&vreg_pmu_rf>;
+	vdd-3.3-ch0-supply = <&vreg_pmu_ch0>;
 
 	status = "okay";
+};
+
+&venus {
+	firmware-name = "qcom/sdm630/motorola/payton/venus.mbn";
+	status = "okay";
+};
+
+&camss {
+	power-domains = <&mmcc CAMSS_VFE0_GDSC>,
+			<&mmcc CAMSS_VFE1_GDSC>,
+			<&mmcc CAMSS_TOP_GDSC>;
+	vdda-supply = <&vreg_l1a_1p225>;
+	vdd_sec-supply = <&vreg_l1b_0p925>;
+
+	status = "okay";
+
+	ports {
+		/* CSIPHY0 <- Rear Ultrawide S5K4H8 (8 MP) */
+		port@0 {
+			reg = <0>;
+
+			camss_csiphy0_in: endpoint {
+				bus-type = <4>;
+				clock-lanes = <7>;
+				data-lanes = <0 1 2 3>;
+				remote-endpoint = <&s5k4h8_ep>;
+			};
+		};
+
+		/* CSIPHY1 <- Rear Primary S5K2L7SA (12 MP) */
+		port@1 {
+			reg = <1>;
+
+			camss_csiphy1_in: endpoint {
+				bus-type = <4>;
+				clock-lanes = <7>;
+				data-lanes = <0 1 2 3>;
+				remote-endpoint = <&s5k2l7_ep>;
+			};
+		};
+
+		/* CSIPHY2 <- Front Selfie S5K3P8SP (16 MP) */
+		port@2 {
+			reg = <2>;
+
+			camss_csiphy2_in: endpoint {
+				bus-type = <4>;
+				clock-lanes = <7>;
+				data-lanes = <0 1 2 3>;
+				remote-endpoint = <&s5k3p8sp_ep>;
+			};
+		};
+	};
+};
+
+&cci {
+	status = "okay";
+};
+
+&cci_i2c0 {
+	camera@2d {
+		compatible = "samsung,s5k2l7";
+		reg = <0x2d>;
+
+		clocks = <&mmcc CAMSS_MCLK0_CLK>;
+		assigned-clocks = <&mmcc CAMSS_MCLK0_CLK>;
+		assigned-clock-rates = <24000000>;
+
+		reset-gpios = <&tlmm 46 GPIO_ACTIVE_LOW>;
+
+		afvdd-supply = <&vreg_l3b_2p8>;
+		vdda-supply = <&cam_rear0_vana>;
+		vddd-supply = <&cam0_vdig>;
+		vddio-supply = <&vreg_l11a_1p8>;
+
+		pinctrl-names = "default";
+		pinctrl-0 = <&cam_mclk0_default &cam_rear0_reset_default>;
+
+		orientation = <1>;
+		rotation = <90>;
+
+		port {
+			s5k2l7_ep: endpoint {
+				data-lanes = <0 1 2 3>;
+				link-frequencies = /bits/ 64 <666000000 351000000 550000000>;
+				remote-endpoint = <&camss_csiphy1_in>;
+			};
+		};
+	};
+};
+
+&cci_i2c1 {
+	camera@10 {
+		compatible = "samsung,s5k3p8sp";
+		reg = <0x10>;
+
+		clocks = <&mmcc CAMSS_MCLK1_CLK>;
+		assigned-clocks = <&mmcc CAMSS_MCLK1_CLK>;
+		assigned-clock-rates = <24000000>;
+
+		reset-gpios = <&tlmm 52 GPIO_ACTIVE_LOW>;
+
+		vdda-supply = <&cam_aux_front_vana>;
+		vddd-supply = <&cam2_vdig>;
+		vddio-supply = <&vreg_l11a_1p8>;
+
+		pinctrl-names = "default";
+		pinctrl-0 = <&cam_mclk1_default &cam_front_reset_default>;
+
+		orientation = <0>;
+		rotation = <270>;
+
+		port {
+			s5k3p8sp_ep: endpoint {
+				data-lanes = <0 1 2 3>;
+				link-frequencies = /bits/ 64 <672000000 684000000 360000000>;
+				remote-endpoint = <&camss_csiphy2_in>;
+			};
+		};
+	};
+
+	camera@2d {
+		compatible = "samsung,s5k4h8";
+		reg = <0x2d>;
+
+		clocks = <&mmcc CAMSS_MCLK3_CLK>;
+		assigned-clocks = <&mmcc CAMSS_MCLK3_CLK>;
+		assigned-clock-rates = <24000000>;
+
+		reset-gpios = <&tlmm 47 GPIO_ACTIVE_LOW>;
+
+		vdda-supply = <&cam_aux_front_vana>;
+		vddd-supply = <&cam1_vdig>;
+		vddio-supply = <&vreg_l11a_1p8>;
+
+		pinctrl-names = "default";
+		pinctrl-0 = <&cam_mclk3_default &cam_rear1_reset_default>;
+
+		orientation = <1>;
+		rotation = <90>;
+
+		port {
+			s5k4h8_ep: endpoint {
+				data-lanes = <0 1 2 3>;
+				link-frequencies = /bits/ 64 <350000000>;
+				remote-endpoint = <&camss_csiphy0_in>;
+			};
+		};
+	};
 };

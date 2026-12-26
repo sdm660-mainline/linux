@@ -473,6 +473,9 @@ static int venus_probe(struct platform_device *pdev)
 	}
 
 	ret = venus_reserve_iova_region(dev, &core->iova_state, VENUS_NP_RESERVE_IOVA_START,
+					IS_V3(core) ?
+					max_t(unsigned long, core->res->cp_size,
+					      VENUS_NP_RESERVE_IOVA_SIZE) :
 					VENUS_NP_RESERVE_IOVA_SIZE);
 	if (ret)
 		goto err_core_put;

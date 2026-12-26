@@ -858,6 +858,24 @@ config VIDEO_S5K6A3
 	  This is a V4L2 sensor driver for Samsung S5K6A3 raw
 	  camera sensor.
 
+config VIDEO_S5K2L7
+	tristate "Samsung S5K2L7 sensor support"
+	select V4L2_CCI_I2C
+	help
+	  V4L2 sensor driver for Samsung S5K2L7 12MP raw camera sensor.
+
+config VIDEO_S5K3P8SP
+	tristate "Samsung S5K3P8SP sensor support"
+	select V4L2_CCI_I2C
+	help
+	  V4L2 sensor driver for Samsung S5K3P8SP 16MP raw camera sensor.
+
+config VIDEO_S5K4H8
+	tristate "Samsung S5K4H8 sensor support"
+	select V4L2_CCI_I2C
+	help
+	  V4L2 sensor driver for Samsung S5K4H8 8MP raw camera sensor.
+
 config VIDEO_S5KJN1
 	tristate "Samsung S5KJN1 sensor support"
 	select V4L2_CCI_I2C

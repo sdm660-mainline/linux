@@ -470,7 +470,8 @@ static int qcom_smmu_cfg_probe(struct arm_smmu_device *smmu)
 	    smmu->num_context_banks == 13) {
 		smmu->num_context_banks = 12;
 	} else if (of_device_is_compatible(smmu->dev->of_node, "qcom,sdm630-smmu-v2")) {
-		if (smmu->num_context_banks == 21) /* SDM630 / SDM660 A2NOC SMMU */
+		if (smmu->num_context_banks == 21 ||
+		    smmu->num_context_banks == 11) /* SDM630 / SDM660 A2NOC SMMU */
 			smmu->num_context_banks = 7;
 		else if (smmu->num_context_banks == 14) /* SDM630 / SDM660 LPASS SMMU */
 			smmu->num_context_banks = 13;
