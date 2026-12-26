@@ -548,7 +548,10 @@ venc_encoder_cmd(struct file *file, void *fh, struct v4l2_encoder_cmd *cmd)
 
 		fdata.buffer_type = HFI_BUFFER_INPUT;
 		fdata.flags |= HFI_BUFFERFLAG_EOS;
-		fdata.device_addr = 0xdeadb000;
+		if (IS_V1(inst->core) || IS_V3(inst->core))
+			fdata.device_addr = 0;
+		else
+			fdata.device_addr = 0xdeadb000;
 
 		ret = hfi_session_process_buf(inst, &fdata);
 
@@ -569,6 +572,18 @@ unlock:
 	return ret;
 }
 
+static int venc_create_bufs(struct file *file, void *fh,
+			    struct v4l2_create_buffers *b)
+{
+	struct venus_inst *inst = to_inst(file);
+
+	if (b->format.type == V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE &&
+	    (IS_V1(inst->core) || IS_V3(inst->core)))
+		return -ENOTTY;
+
+	return v4l2_m2m_ioctl_create_bufs(file, fh, b);
+}
+
 static const struct v4l2_ioctl_ops venc_ioctl_ops = {
 	.vidioc_querycap = venc_querycap,
 	.vidioc_enum_fmt_vid_cap = venc_enum_fmt,
@@ -583,7 +598,7 @@ static const struct v4l2_ioctl_ops venc_ioctl_ops = {
 	.vidioc_s_selection = venc_s_selection,
 	.vidioc_reqbufs = v4l2_m2m_ioctl_reqbufs,
 	.vidioc_querybuf = v4l2_m2m_ioctl_querybuf,
-	.vidioc_create_bufs = v4l2_m2m_ioctl_create_bufs,
+	.vidioc_create_bufs = venc_create_bufs,
 	.vidioc_prepare_buf = v4l2_m2m_ioctl_prepare_buf,
 	.vidioc_qbuf = v4l2_m2m_ioctl_qbuf,
 	.vidioc_expbuf = v4l2_m2m_ioctl_expbuf,
@@ -1150,6 +1165,8 @@ static int venc_queue_setup(struct vb2_queue *q,
 		inst->input_buf_size = sizes[0];
 		break;
 	case V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE:
+		if (IS_V1(core) || IS_V3(core))
+			min = 8;
 		*num_planes = inst->fmt_cap->num_planes;
 		*num_buffers = max(*num_buffers, min);
 		inst->num_output_bufs = *num_buffers;
@@ -1296,6 +1313,14 @@ static int venc_start_streaming(struct vb2_queue *q, unsigned int count)
 	if (ret)
 		goto error;
 
+	ret = venus_helper_process_initial_cap_bufs(inst);
+	if (ret)
+		goto error;
+
+	ret = venus_helper_process_initial_out_bufs(inst);
+	if (ret)
+		goto error;
+
 	inst->enc_state = VENUS_ENC_STATE_ENCODING;
 
 	mutex_unlock(&inst->lock);
@@ -1323,11 +1348,33 @@ static void venc_vb2_buf_queue(struct vb2_buffer *vb)
 
 	mutex_lock(&inst->lock);
 
-	if (inst->enc_state == VENUS_ENC_STATE_STOPPED) {
+	if (inst->enc_state == VENUS_ENC_STATE_STOPPED && V4L2_TYPE_IS_CAPTURE(vb->vb2_queue->type)) {
+		vbuf->flags |= V4L2_BUF_FLAG_LAST;
 		vbuf->sequence = inst->sequence_cap++;
 		vbuf->field = V4L2_FIELD_NONE;
 		vb2_set_plane_payload(vb, 0, 0);
 		v4l2_m2m_buf_done(vbuf, VB2_BUF_STATE_DONE);
+		mutex_unlock(&inst->lock);
+		return;
+	}
+
+	if (V4L2_TYPE_IS_OUTPUT(vb->vb2_queue->type) &&
+	    vb2_start_streaming_called(vb->vb2_queue) &&
+	    !vb2_get_plane_payload(vb, 0)) {
+		struct hfi_frame_data fdata = {
+			.buffer_type = HFI_BUFFER_INPUT,
+			.flags = HFI_BUFFERFLAG_EOS,
+			.device_addr = (IS_V1(inst->core) || IS_V3(inst->core)) ?
+				       0 : 0xdeadb000,
+		};
+
+		vbuf->sequence = inst->sequence_out++;
+		v4l2_m2m_buf_done(vbuf, VB2_BUF_STATE_DONE);
+		if (inst->enc_state == VENUS_ENC_STATE_ENCODING &&
+		    inst->streamon_out && inst->streamon_cap) {
+			hfi_session_process_buf(inst, &fdata);
+			inst->enc_state = VENUS_ENC_STATE_DRAIN;
+		}
 		mutex_unlock(&inst->lock);
 		return;
 	}
@@ -1362,6 +1409,18 @@ static void venc_buf_done(struct venus_inst *inst, unsigned int buf_type,
 		type = V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE;
 
 	vbuf = venus_helper_find_buf(inst, type, tag);
+	if (!vbuf && type == V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE &&
+	    (flags & V4L2_BUF_FLAG_LAST)) {
+		vbuf = v4l2_m2m_dst_buf_remove(inst->m2m_ctx);
+		if (!vbuf) {
+			const struct v4l2_event ev = { .type = V4L2_EVENT_EOS };
+
+			if (inst->enc_state == VENUS_ENC_STATE_DRAIN)
+				inst->enc_state = VENUS_ENC_STATE_STOPPED;
+			v4l2_event_queue_fh(&inst->fh, &ev);
+			return;
+		}
+	}
 	if (!vbuf)
 		return;
 
@@ -1373,9 +1432,12 @@ static void venc_buf_done(struct venus_inst *inst, unsigned int buf_type,
 		vb->planes[0].data_offset = data_offset;
 		vb->timestamp = timestamp_us * NSEC_PER_USEC;
 		vbuf->sequence = inst->sequence_cap++;
-		if ((vbuf->flags & V4L2_BUF_FLAG_LAST) &&
-		    inst->enc_state == VENUS_ENC_STATE_DRAIN) {
-			inst->enc_state = VENUS_ENC_STATE_STOPPED;
+		if (vbuf->flags & V4L2_BUF_FLAG_LAST) {
+			const struct v4l2_event ev = { .type = V4L2_EVENT_EOS };
+
+			if (inst->enc_state == VENUS_ENC_STATE_DRAIN)
+				inst->enc_state = VENUS_ENC_STATE_STOPPED;
+			v4l2_event_queue_fh(&inst->fh, &ev);
 		}
 	} else {
 		vbuf->sequence = inst->sequence_out++;
@@ -1403,8 +1465,12 @@ static const struct hfi_inst_ops venc_hfi_ops = {
 	.event_notify = venc_event_notify,
 };
 
+static void venc_m2m_device_run(void *priv)
+{
+}
+
 static const struct v4l2_m2m_ops venc_m2m_ops = {
-	.device_run = venus_helper_m2m_device_run,
+	.device_run = venc_m2m_device_run,
 	.job_abort = venus_helper_m2m_job_abort,
 };
 

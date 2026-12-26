@@ -1064,6 +1064,7 @@ static int pkt_session_set_property_1x(struct hfi_session_set_property_pkt *pkt,
 		pkt->shdr.hdr.size += sizeof(u32) + sizeof(*info);
 		break;
 	}
+	case HFI_PROPERTY_PARAM_VENC_H264_TRANSFORM_8X8:
 	case HFI_PROPERTY_PARAM_VENC_HDR10_PQ_SEI:
 		return -ENOTSUPP;
 
@@ -1174,6 +1175,13 @@ pkt_session_set_property_3xx(struct hfi_session_set_property_pkt *pkt,
 		pkt->shdr.hdr.size += sizeof(u32) + sizeof(*intra);
 		break;
 	}
+	case HFI_PROPERTY_PARAM_VENC_H264_TRANSFORM_8X8: {
+		struct hfi_h264_8x8_transform *in = pdata, *tm = prop_data;
+
+		tm->enable_type = in->enable_type;
+		pkt->shdr.hdr.size += sizeof(u32) + sizeof(*tm);
+		break;
+	}
 	case HFI_PROPERTY_PARAM_VDEC_CONTINUE_DATA_TRANSFER:
 		/* for 3xx fw version session_continue is used */
 		break;
@@ -1248,14 +1256,6 @@ pkt_session_set_property_4xx(struct hfi_session_set_property_pkt *pkt,
 		color->conceal_color_8bit |= ((*in >> 20) & 0xff) << 16;
 		color->conceal_color_10bit = *in;
 		pkt->shdr.hdr.size += sizeof(u32) + sizeof(*color);
-		break;
-	}
-
-	case HFI_PROPERTY_PARAM_VENC_H264_TRANSFORM_8X8: {
-		struct hfi_h264_8x8_transform *in = pdata, *tm = prop_data;
-
-		tm->enable_type = in->enable_type;
-		pkt->shdr.hdr.size += sizeof(u32) + sizeof(*tm);
 		break;
 	}
 	case HFI_PROPERTY_PARAM_VENC_SESSION_QP_RANGE_V2: {
