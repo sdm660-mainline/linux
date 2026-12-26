@@ -182,9 +182,10 @@ static int csiphy_set_clock_rates_legacy(struct csiphy_device *csiphy)
 				return -EINVAL;
 			}
 
-			csiphy->timer_clk_rate = round_rate;
+			if (strstr(clock->name, "timer"))
+				csiphy->timer_clk_rate = round_rate;
 
-			ret = clk_set_rate(clock->clk, csiphy->timer_clk_rate);
+			ret = clk_set_rate(clock->clk, round_rate);
 			if (ret < 0) {
 				dev_err(dev, "clk set rate failed: %d\n", ret);
 				return ret;
@@ -696,7 +697,8 @@ int msm_csiphy_subdev_init_legacy(struct camss *camss,
 	if (camss->res->version == CAMSS_8x16 ||
 	    camss->res->version == CAMSS_8x39 ||
 	    camss->res->version == CAMSS_8x53 ||
-	    camss->res->version == CAMSS_8x96) {
+	    camss->res->version == CAMSS_8x96 ||
+	    camss->res->version == CAMSS_660) {
 		csiphy->base_clk_mux =
 			devm_platform_ioremap_resource_byname(pdev, res->reg[1]);
 		if (IS_ERR(csiphy->base_clk_mux))
