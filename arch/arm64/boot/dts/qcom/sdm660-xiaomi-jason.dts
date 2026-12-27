@@ -392,6 +392,11 @@
 		reg = <LPI_MI2S_TX_3>;
 		qcom,sd-lines = <0 1>;
 	};
+
+	dai@91 {
+		reg = <LPI_MI2S_RX_4>;
+		qcom,sd-lines = <0 1>;
+	};
 };
 
 &q6asmdai {
@@ -684,6 +689,10 @@
 	vqmmc-supply = <&vreg_l8a_1p8>;
 };
 
+&wsa_codec {
+	status = "okay";
+};
+
 &sound {
 	compatible = "qcom,sdm660-sndcard";
 	model = "Xiaomi Mi Note 3";
@@ -705,7 +714,9 @@
 			"Digital LPASS_PDM_TX", "PDM_TX",
 			"AMIC1", "MIC BIAS External1",
 			"AMIC2", "MIC BIAS External2",
-			"AMIC3", "MIC BIAS External1";
+			"AMIC3", "MIC BIAS External1",
+			"SpkrLeft IN", "SPK1 OUT",
+			"SpkrRight IN", "SPK2 OUT";
 
 	mm1-dai-link {
 		link-name = "MultiMedia1";
@@ -756,10 +767,76 @@
 				    <&lpass_codec 1>;
 		};
 	};
+
+	int4-mi2s-dai-link {
+		link-name = "Internal MI2S4 Playback";
+
+		cpu {
+			sound-dai = <&q6afedai LPI_MI2S_RX_4>;
+		};
+
+		platform {
+			sound-dai = <&q6routing>;
+		};
+
+		codec {
+			sound-dai = <&left_spkr>,
+				    <&right_spkr>,
+				    <&swr_wsa 0>,
+				    <&wsa_codec 0>;
+		};
+	};
+};
+
+&swr_wsa {
+	pinctrl-0 = <&sdw_active>;
+	pinctrl-names = "default";
+
+	status = "okay";
+
+	left_spkr: speaker@0,3 {
+		compatible = "sdw10217211000";
+		reg = <0 3>;
+		powerdown-gpios = <&tlmm 27 GPIO_ACTIVE_LOW>;
+		pinctrl-0 = <&wsa_spkr_en2_active>;
+		pinctrl-names = "default";
+		sound-name-prefix = "SpkrLeft";
+		#thermal-sensor-cells = <0>;
+		#sound-dai-cells = <0>;
+		qcom,port-mapping = <1 2 3 7>;
+	};
+
+	right_spkr: speaker@0,4 {
+		compatible = "sdw10217211000";
+		reg = <0 4>;
+		powerdown-gpios = <&tlmm 26 GPIO_ACTIVE_LOW>;
+		pinctrl-0 = <&wsa_spkr_en1_active>;
+		pinctrl-names = "default";
+		sound-name-prefix = "SpkrRight";
+		#thermal-sensor-cells = <0>;
+		#sound-dai-cells = <0>;
+		qcom,port-mapping = <4 5 6 8>;
+	};
 };
 
 &tlmm {
 	gpio-reserved-ranges = <0 4>, <8 4>;
+
+	sdw_active: sdw-active-state {
+		clk-pins {
+			pins = "gpio24";
+			function = "sndwire_clk";
+			drive-strength = <2>;
+			bias-bus-hold;
+		};
+
+		data-pins {
+			pins = "gpio25";
+			function = "sndwire_data";
+			drive-strength = <4>;
+			bias-bus-hold;
+		};
+	};
 
 	ts_active: ts-active-state {
 		pins = "gpio66", "gpio67";
@@ -780,6 +857,20 @@
 		function = "gpio";
 		drive-strength = <2>;
 		bias-pull-down;
+	};
+
+	wsa_spkr_en1_active: wsa-spkr-en1-active-state {
+		pins = "gpio26";
+		function = "gpio";
+		drive-strength = <16>;
+		bias-disable;
+	};
+
+	wsa_spkr_en2_active: wsa-spkr-en2-active-state {
+		pins = "gpio27";
+		function = "gpio";
+		drive-strength = <16>;
+		bias-disable;
 	};
 };
 
