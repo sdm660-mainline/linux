@@ -248,6 +248,7 @@ config SND_SOC_ALL_CODECS
 	imply SND_SOC_RT9123
 	imply SND_SOC_RTQ9124
 	imply SND_SOC_RTQ9128
+	imply SND_SOC_SDM660_LPASS_WSA_CODEC
 	imply SND_SOC_SDW_MOCKUP
 	imply SND_SOC_SGTL5000
 	imply SND_SOC_SI476X
@@ -2037,6 +2038,18 @@ config SND_SOC_RTQ9128
 
 	  To compile this driver as a module, choose M here: the module
 	  will be called snd-soc-rtq9128.
+
+config SND_SOC_SDM660_LPASS_WSA_CODEC
+	tristate "Qualcomm SDM660 LPASS WSA Digital Codec"
+	depends on ARCH_QCOM || COMPILE_TEST
+	depends on COMMON_CLK
+	depends on HAS_IOMEM
+	select REGMAP
+	help
+	  Enable support for the Qualcomm SDM660 internal LPASS WSA digital
+	  codec and AHB-to-SoundWire bridge. It provides playback DSP paths
+	  for external WSA881x amplifiers, the gated SoundWire clock provider,
+	  and the paged regmap backing the SoundWire AHB bridge interface.
 
 config SND_SOC_SDW_MOCKUP
 	tristate "SoundWire mockup codec"
