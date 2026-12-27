@@ -131,6 +131,8 @@
 #define Q6AFE_LPASS_CLK_ID_INT_MCLK_0                             0x305
 /* Clock ID for INT MCLK1 */
 #define Q6AFE_LPASS_CLK_ID_INT_MCLK_1                             0x306
+/* Clock ID for SWR NPL CLK */
+#define Q6AFE_LPASS_CLK_ID_SWR_NPL_CLK                            0x307
 
 #define Q6AFE_LPASS_CLK_ID_WSA_CORE_MCLK			0x309
 #define Q6AFE_LPASS_CLK_ID_WSA_CORE_NPL_MCLK			0x30a
