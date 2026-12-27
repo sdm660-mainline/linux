@@ -51,6 +51,8 @@ struct qcom_iommu_dev {
 	void __iomem		*local_base;
 	u32			 sec_id;
 	u8			 max_asid;
+	/* Protects the per-context-bank group assignments */
+	struct mutex		 group_mutex;
 	struct qcom_iommu_ctx	*ctxs[];   /* indexed by asid */
 };
 
@@ -61,6 +63,12 @@ struct qcom_iommu_ctx {
 	bool			 secured_ctx;
 	u8			 asid;      /* asid and ctx bank # are 1:1 */
 	struct iommu_domain	*domain;
+	/*
+	 * Group of the device(s) claiming this context bank, set by
+	 * qcom_iommu_device_group(); see the comment there.
+	 */
+	struct iommu_group	*group;
+	unsigned int		 group_users;
 };
 
 struct qcom_iommu_domain {
@@ -69,7 +77,7 @@ struct qcom_iommu_domain {
 	struct mutex		 init_mutex; /* Protects iommu pointer */
 	struct iommu_domain	 domain;
 	struct qcom_iommu_dev	*iommu;
-	struct iommu_fwspec	*fwspec;
+	struct io_pgtable_cfg	 pgtbl_cfg;
 };
 
 static struct qcom_iommu_domain *to_qcom_iommu_domain(struct iommu_domain *dom)
@@ -114,12 +122,18 @@ iommu_readq(struct qcom_iommu_ctx *ctx, unsigned reg)
 static void qcom_iommu_tlb_sync(void *cookie)
 {
 	struct qcom_iommu_domain *qcom_domain = cookie;
-	struct iommu_fwspec *fwspec = qcom_domain->fwspec;
-	unsigned i;
+	struct qcom_iommu_dev *qcom_iommu = qcom_domain->iommu;
+	unsigned int i;
 
-	for (i = 0; i < fwspec->num_ids; i++) {
-		struct qcom_iommu_ctx *ctx = to_ctx(qcom_domain, fwspec->ids[i]);
+	if (!qcom_iommu)
+		return;
+
+	for (i = 0; i <= qcom_iommu->max_asid; i++) {
+		struct qcom_iommu_ctx *ctx = to_ctx(qcom_domain, i);
 		unsigned int val, ret;
+
+		if (!ctx || ctx->domain != &qcom_domain->domain)
+			continue;
 
 		iommu_writel(ctx, ARM_SMMU_CB_TLBSYNC, 0);
 
@@ -133,11 +147,18 @@ static void qcom_iommu_tlb_sync(void *cookie)
 static void qcom_iommu_tlb_inv_context(void *cookie)
 {
 	struct qcom_iommu_domain *qcom_domain = cookie;
-	struct iommu_fwspec *fwspec = qcom_domain->fwspec;
-	unsigned i;
+	struct qcom_iommu_dev *qcom_iommu = qcom_domain->iommu;
+	unsigned int i;
 
-	for (i = 0; i < fwspec->num_ids; i++) {
-		struct qcom_iommu_ctx *ctx = to_ctx(qcom_domain, fwspec->ids[i]);
+	if (!qcom_iommu)
+		return;
+
+	for (i = 0; i <= qcom_iommu->max_asid; i++) {
+		struct qcom_iommu_ctx *ctx = to_ctx(qcom_domain, i);
+
+		if (!ctx || ctx->domain != &qcom_domain->domain)
+			continue;
+
 		iommu_writel(ctx, ARM_SMMU_CB_S1_TLBIASID, ctx->asid);
 	}
 
@@ -148,20 +169,27 @@ static void qcom_iommu_tlb_inv_range_nosync(unsigned long iova, size_t size,
 					    size_t granule, bool leaf, void *cookie)
 {
 	struct qcom_iommu_domain *qcom_domain = cookie;
-	struct iommu_fwspec *fwspec = qcom_domain->fwspec;
-	unsigned i, reg;
+	struct qcom_iommu_dev *qcom_iommu = qcom_domain->iommu;
+	unsigned int i, reg;
+
+	if (!qcom_iommu)
+		return;
 
 	reg = leaf ? ARM_SMMU_CB_S1_TLBIVAL : ARM_SMMU_CB_S1_TLBIVA;
 
-	for (i = 0; i < fwspec->num_ids; i++) {
-		struct qcom_iommu_ctx *ctx = to_ctx(qcom_domain, fwspec->ids[i]);
+	for (i = 0; i <= qcom_iommu->max_asid; i++) {
+		struct qcom_iommu_ctx *ctx = to_ctx(qcom_domain, i);
+		unsigned long addr = iova;
 		size_t s = size;
 
-		iova = (iova >> 12) << 12;
-		iova |= ctx->asid;
+		if (!ctx || ctx->domain != &qcom_domain->domain)
+			continue;
+
+		addr = (addr >> 12) << 12;
+		addr |= ctx->asid;
 		do {
-			iommu_writel(ctx, reg, iova);
-			iova += granule;
+			iommu_writel(ctx, reg, addr);
+			addr += granule;
 		} while (s -= granule);
 	}
 }
@@ -215,7 +243,8 @@ static irqreturn_t qcom_iommu_fault(int irq, void *dev)
 
 static int qcom_iommu_init_domain(struct iommu_domain *domain,
 				  struct qcom_iommu_dev *qcom_iommu,
-				  struct device *dev)
+				  struct device *dev,
+				  struct iommu_domain *old)
 {
 	struct qcom_iommu_domain *qcom_domain = to_qcom_iommu_domain(domain);
 	struct iommu_fwspec *fwspec = dev_iommu_fwspec_get(dev);
@@ -224,42 +253,73 @@ static int qcom_iommu_init_domain(struct iommu_domain *domain,
 	int i, ret = 0;
 	u32 reg;
 
+	if (!fwspec)
+		return -ENODEV;
+
 	mutex_lock(&qcom_domain->init_mutex);
-	if (qcom_domain->iommu)
+	guard(mutex)(&qcom_iommu->group_mutex);
+	if (qcom_domain->iommu && qcom_domain->iommu != qcom_iommu) {
+		ret = -EINVAL;
 		goto out_unlock;
-
-	pgtbl_cfg = (struct io_pgtable_cfg) {
-		.pgsize_bitmap	= domain->pgsize_bitmap,
-		.ias		= 32,
-		.oas		= 40,
-		.tlb		= &qcom_flush_ops,
-		.iommu_dev	= qcom_iommu->dev,
-	};
-
-	qcom_domain->iommu = qcom_iommu;
-	qcom_domain->fwspec = fwspec;
-
-	pgtbl_ops = alloc_io_pgtable_ops(ARM_32_LPAE_S1, &pgtbl_cfg, qcom_domain);
-	if (!pgtbl_ops) {
-		dev_err(qcom_iommu->dev, "failed to allocate pagetable ops\n");
-		ret = -ENOMEM;
-		goto out_clear_iommu;
 	}
+
+	pgtbl_ops = qcom_domain->pgtbl_ops;
+	if (!pgtbl_ops) {
+		qcom_domain->pgtbl_cfg = (struct io_pgtable_cfg) {
+			.pgsize_bitmap	= domain->pgsize_bitmap,
+			.ias		= 32,
+			.oas		= 40,
+			.tlb		= &qcom_flush_ops,
+			.iommu_dev	= qcom_iommu->dev,
+		};
+
+		pgtbl_ops = alloc_io_pgtable_ops(ARM_32_LPAE_S1,
+						 &qcom_domain->pgtbl_cfg, qcom_domain);
+		if (!pgtbl_ops) {
+			dev_err(qcom_iommu->dev, "failed to allocate pagetable ops\n");
+			ret = -ENOMEM;
+			goto out_unlock;
+		}
+	}
+	pgtbl_cfg = qcom_domain->pgtbl_cfg;
 
 	domain->geometry.aperture_end = (1ULL << pgtbl_cfg.ias) - 1;
 	domain->geometry.force_aperture = true;
 
+	/* Validate all context banks before changing any of them. */
 	for (i = 0; i < fwspec->num_ids; i++) {
-		struct qcom_iommu_ctx *ctx = to_ctx(qcom_domain, fwspec->ids[i]);
+		struct qcom_iommu_ctx *ctx = qcom_iommu->ctxs[fwspec->ids[i]];
 
-		if (!ctx->secure_init) {
-			ret = qcom_scm_restore_sec_cfg(qcom_iommu->sec_id, ctx->asid);
-			if (ret) {
-				dev_err(qcom_iommu->dev, "secure init failed: %d\n", ret);
-				goto out_clear_iommu;
-			}
-			ctx->secure_init = true;
+		if (!ctx) {
+			ret = -ENODEV;
+			goto out_free_ops;
 		}
+		if (ctx->domain && ctx->domain != domain && ctx->domain != old) {
+			ret = -EINVAL;
+			goto out_free_ops;
+		}
+	}
+
+	/* Restore secure configuration before programming any context. */
+	for (i = 0; i < fwspec->num_ids; i++) {
+		struct qcom_iommu_ctx *ctx = qcom_iommu->ctxs[fwspec->ids[i]];
+
+		if (ctx->domain == domain || ctx->secure_init)
+			continue;
+
+		ret = qcom_scm_restore_sec_cfg(qcom_iommu->sec_id, ctx->asid);
+		if (ret) {
+			dev_err(qcom_iommu->dev, "secure init failed: %d\n", ret);
+			goto out_free_ops;
+		}
+		ctx->secure_init = true;
+	}
+
+	for (i = 0; i < fwspec->num_ids; i++) {
+		struct qcom_iommu_ctx *ctx = qcom_iommu->ctxs[fwspec->ids[i]];
+
+		if (ctx->domain == domain)
+			continue;
 
 		/* Secured QSMMU-500/QSMMU-v2 contexts cannot be programmed */
 		if (ctx->secured_ctx) {
@@ -307,14 +367,15 @@ static int qcom_iommu_init_domain(struct iommu_domain *domain,
 	}
 
 	/* Publish page table ops for map/unmap */
+	qcom_domain->iommu = qcom_iommu;
 	qcom_domain->pgtbl_ops = pgtbl_ops;
 
 	mutex_unlock(&qcom_domain->init_mutex);
 
 	return 0;
-out_clear_iommu:
-	free_io_pgtable_ops(pgtbl_ops);
-	qcom_domain->iommu = NULL;
+out_free_ops:
+	if (!qcom_domain->iommu)
+		free_io_pgtable_ops(pgtbl_ops);
 out_unlock:
 	mutex_unlock(&qcom_domain->init_mutex);
 	return ret;
@@ -343,6 +404,7 @@ static struct iommu_domain *qcom_iommu_domain_alloc_paging(struct device *dev)
 static void qcom_iommu_domain_free(struct iommu_domain *domain)
 {
 	struct qcom_iommu_domain *qcom_domain = to_qcom_iommu_domain(domain);
+	unsigned int i;
 
 	if (qcom_domain->iommu) {
 		/*
@@ -352,7 +414,15 @@ static void qcom_iommu_domain_free(struct iommu_domain *domain)
 		 * is on to avoid unclocked accesses in the TLB inv path:
 		 */
 		pm_runtime_get_sync(qcom_domain->iommu->dev);
+		guard(mutex)(&qcom_domain->iommu->group_mutex);
 		free_io_pgtable_ops(qcom_domain->pgtbl_ops);
+
+		for (i = 0; i <= qcom_domain->iommu->max_asid; i++) {
+			struct qcom_iommu_ctx *ctx = to_ctx(qcom_domain, i);
+
+			if (ctx && ctx->domain == domain)
+				ctx->domain = NULL;
+		}
 		pm_runtime_put_sync(qcom_domain->iommu->dev);
 	}
 
@@ -373,7 +443,7 @@ static int qcom_iommu_attach_dev(struct iommu_domain *domain,
 
 	/* Ensure that the domain is finalized */
 	pm_runtime_get_sync(qcom_iommu->dev);
-	ret = qcom_iommu_init_domain(domain, qcom_iommu, dev);
+	ret = qcom_iommu_init_domain(domain, qcom_iommu, dev, old);
 	pm_runtime_put_sync(qcom_iommu->dev);
 	if (ret < 0)
 		return ret;
@@ -400,13 +470,20 @@ static int qcom_iommu_identity_attach(struct iommu_domain *identity_domain,
 	if (old == identity_domain || !old)
 		return 0;
 
+	if (!fwspec || !qcom_iommu)
+		return -EINVAL;
+
 	qcom_domain = to_qcom_iommu_domain(old);
 	if (WARN_ON(!qcom_domain->iommu))
 		return -EINVAL;
 
 	pm_runtime_get_sync(qcom_iommu->dev);
+	guard(mutex)(&qcom_iommu->group_mutex);
 	for (i = 0; i < fwspec->num_ids; i++) {
-		struct qcom_iommu_ctx *ctx = to_ctx(qcom_domain, fwspec->ids[i]);
+		struct qcom_iommu_ctx *ctx = qcom_iommu->ctxs[fwspec->ids[i]];
+
+		if (!ctx || ctx->domain != old)
+			continue;
 
 		/* Disable the context bank: */
 		iommu_writel(ctx, ARM_SMMU_CB_SCTLR, 0);
@@ -567,13 +644,17 @@ static int qcom_iommu_of_xlate(struct device *dev,
 	qcom_iommu = platform_get_drvdata(iommu_pdev);
 
 	put_device(&iommu_pdev->dev);
+	if (!qcom_iommu)
+		return -ENODEV;
 
 	/* make sure the asid specified in dt is valid, so we don't have
 	 * to sanity check this elsewhere:
 	 */
+	guard(mutex)(&qcom_iommu->group_mutex);
 	if (WARN_ON(asid > qcom_iommu->max_asid) ||
-	    WARN_ON(qcom_iommu->ctxs[asid] == NULL))
+	    WARN_ON(qcom_iommu->ctxs[asid] == NULL)) {
 		return -EINVAL;
+	}
 
 	if (!dev_iommu_priv_get(dev)) {
 		dev_iommu_priv_set(dev, qcom_iommu);
@@ -589,12 +670,87 @@ static int qcom_iommu_of_xlate(struct device *dev,
 	return iommu_fwspec_add_ids(dev, &asid, 1);
 }
 
+/*
+ * The first device to claim a context bank creates the group and
+ * records it in ctx->group; later devices claiming the same ASID get
+ * that group back.  A device whose streams span two already-grouped
+ * context banks is rejected, as in arm-smmu.
+ */
+static struct iommu_group *qcom_iommu_device_group(struct device *dev)
+{
+	struct qcom_iommu_dev *qcom_iommu = dev_iommu_priv_get(dev);
+	struct iommu_fwspec *fwspec = dev_iommu_fwspec_get(dev);
+	struct iommu_group *group = NULL;
+	struct qcom_iommu_ctx *ctx;
+	unsigned int i;
+
+	if (!qcom_iommu || !fwspec)
+		return ERR_PTR(-ENODEV);
+
+	guard(mutex)(&qcom_iommu->group_mutex);
+
+	for (i = 0; i < fwspec->num_ids; i++) {
+		ctx = qcom_iommu->ctxs[fwspec->ids[i]];
+		if (!ctx) {
+			return ERR_PTR(-ENODEV);
+		}
+
+		if (group && ctx->group && group != ctx->group) {
+			/* The device spans multiple existing groups */
+			return ERR_PTR(-EINVAL);
+		}
+
+		if (ctx->group)
+			group = ctx->group;
+	}
+
+	if (group)
+		group = iommu_group_ref_get(group);
+	else
+		group = generic_device_group(dev);
+
+	/* Remember the group for every context bank claimed by this device. */
+	if (!IS_ERR(group)) {
+		for (i = 0; i < fwspec->num_ids; i++) {
+			ctx = qcom_iommu->ctxs[fwspec->ids[i]];
+			ctx->group = group;
+			ctx->group_users++;
+		}
+	}
+
+	return group;
+}
+
+static void qcom_iommu_release_device(struct device *dev)
+{
+	struct qcom_iommu_dev *qcom_iommu = dev_iommu_priv_get(dev);
+	struct iommu_fwspec *fwspec = dev_iommu_fwspec_get(dev);
+	struct iommu_group *group = dev->iommu_group;
+	unsigned int i;
+
+	if (!qcom_iommu || !fwspec || !group)
+		return;
+
+	guard(mutex)(&qcom_iommu->group_mutex);
+	for (i = 0; i < fwspec->num_ids; i++) {
+		struct qcom_iommu_ctx *ctx = qcom_iommu->ctxs[fwspec->ids[i]];
+
+		if (!ctx || ctx->group != group)
+			continue;
+		if (WARN_ON(ctx->group_users == 0))
+			continue;
+		if (--ctx->group_users == 0)
+			ctx->group = NULL;
+	}
+}
+
 static const struct iommu_ops qcom_iommu_ops = {
 	.identity_domain = &qcom_iommu_identity_domain,
 	.capable	= qcom_iommu_capable,
 	.domain_alloc_paging = qcom_iommu_domain_alloc_paging,
 	.probe_device	= qcom_iommu_probe_device,
-	.device_group	= generic_device_group,
+	.release_device	= qcom_iommu_release_device,
+	.device_group	= qcom_iommu_device_group,
 	.of_xlate	= qcom_iommu_of_xlate,
 	.default_domain_ops = &(const struct iommu_domain_ops) {
 		.attach_dev	= qcom_iommu_attach_dev,
@@ -730,6 +886,7 @@ static int qcom_iommu_ctx_probe(struct platform_device *pdev)
 
 	dev_dbg(dev, "found asid %u\n", ctx->asid);
 
+	guard(mutex)(&qcom_iommu->group_mutex);
 	qcom_iommu->ctxs[ctx->asid] = ctx;
 
 	return 0;
@@ -742,6 +899,7 @@ static void qcom_iommu_ctx_remove(struct platform_device *pdev)
 
 	platform_set_drvdata(pdev, NULL);
 
+	guard(mutex)(&qcom_iommu->group_mutex);
 	qcom_iommu->ctxs[ctx->asid] = NULL;
 }
 
@@ -757,6 +915,7 @@ static struct platform_driver qcom_iommu_ctx_driver = {
 	.driver	= {
 		.name		= "qcom-iommu-ctx",
 		.of_match_table	= ctx_of_match,
+		.suppress_bind_attrs	= true,
 	},
 	.probe	= qcom_iommu_ctx_probe,
 	.remove = qcom_iommu_ctx_remove,
@@ -793,6 +952,7 @@ static int qcom_iommu_device_probe(struct platform_device *pdev)
 		return -ENOMEM;
 	qcom_iommu->max_asid = max_asid;
 	qcom_iommu->dev = dev;
+	mutex_init(&qcom_iommu->group_mutex);
 
 	res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
 	if (res) {
