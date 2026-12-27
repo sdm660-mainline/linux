@@ -88,6 +88,8 @@ static int sm8250_snd_startup(struct snd_pcm_substream *substream)
 	struct snd_soc_pcm_runtime *rtd = snd_soc_substream_to_rtd(substream);
 	struct snd_soc_dai *cpu_dai = snd_soc_rtd_to_cpu(rtd, 0);
 	struct snd_soc_dai *codec_dai = snd_soc_rtd_to_codec(rtd, 0);
+	struct snd_soc_dai *dai;
+	int i, ret;
 
 	switch (cpu_dai->id) {
 	case PRIMARY_MI2S_RX:
@@ -145,6 +147,24 @@ static int sm8250_snd_startup(struct snd_pcm_substream *substream)
 			MI2S_BCLK_RATE, SNDRV_PCM_STREAM_CAPTURE);
 		snd_soc_dai_set_fmt(cpu_dai, fmt);
 		snd_soc_dai_set_fmt(codec_dai, codec_dai_fmt);
+		break;
+	case LPI_MI2S_RX_4:
+		codec_dai_fmt |= SND_SOC_DAIFMT_NB_NF | SND_SOC_DAIFMT_I2S;
+		ret = snd_soc_dai_set_sysclk(cpu_dai,
+					     Q6AFE_LPASS_CLK_ID_INT4_MI2S_IBIT,
+					     MI2S_BCLK_RATE,
+					     SNDRV_PCM_STREAM_PLAYBACK);
+		if (ret < 0)
+			return ret;
+		ret = snd_soc_dai_set_fmt(cpu_dai, fmt);
+		if (ret < 0)
+			return ret;
+		/* wsa_codec is not at index 0; ignore DAIs without .set_fmt */
+		for_each_rtd_codec_dais(rtd, i, dai) {
+			ret = snd_soc_dai_set_fmt(dai, codec_dai_fmt);
+			if (ret < 0 && ret != -ENOTSUPP)
+				return ret;
+		}
 		break;
 	default:
 		break;
