@@ -262,6 +262,20 @@
 	};
 };
 
+&pm660l_flash {
+	status = "okay";
+
+	/* Downstream combines torches 0+1 with switch mask 0x3 for flashlight */
+	led-0 {
+		function = LED_FUNCTION_FLASH;
+		color = <LED_COLOR_ID_WHITE>;
+		led-sources = <1>, <2>;
+		led-max-microamp = <1000000>;
+		flash-max-microamp = <2000000>;
+		flash-max-timeout-us = <1280000>;
+	};
+};
+
 &pm660l_wled {
 	qcom,switching-freq = <800>;
 	qcom,current-limit-microamp = <20000>;
