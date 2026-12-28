@@ -9,6 +9,7 @@
  */
 
 #include <linux/bits.h>
+#include <linux/delay.h>
 #include <linux/devm-helpers.h>
 #include <linux/iio/consumer.h>
 #include <linux/interrupt.h>
@@ -20,7 +21,9 @@
 #include <linux/of.h>
 #include <linux/power_supply.h>
 #include <linux/regmap.h>
+#include <linux/regulator/consumer.h>
 #include <linux/types.h>
+#include <linux/usb/role.h>
 #include <linux/workqueue.h>
 
 /* clang-format off */
@@ -388,6 +391,11 @@ struct smb_init_register {
  * @usb_in_i_chan:	USB_IN current measurement channel
  * @usb_in_v_chan:	USB_IN voltage measurement channel
  * @chg_psy:		Charger power supply instance
+ * @micro_usb:		True if using micro-USB ID-pin OTG detection
+ * @otg_enabled:	True while OTG VBUS boost regulator is enabled
+ * @uusb_otg_work:	Delayed work for micro-USB OTG state changes
+ * @vbus_reg:		Optional 5V VBUS boost regulator for OTG host mode
+ * @role_sw:		USB role switch handle
  */
 struct smb_chip {
 	struct device *dev;
@@ -405,6 +413,12 @@ struct smb_chip {
 	struct iio_channel *usb_in_v_chan;
 
 	struct power_supply *chg_psy;
+
+	bool micro_usb;
+	bool otg_enabled;
+	struct delayed_work uusb_otg_work;
+	struct regulator *vbus_reg;
+	struct usb_role_switch *role_sw;
 };
 
 static enum power_supply_property smb_properties[] = {
@@ -817,6 +831,149 @@ static irqreturn_t smb_handle_batt_overvoltage(int irq, void *data)
 	return IRQ_HANDLED;
 }
 
+#define UUSB_OTG_DEGLITCH_MS		50
+
+static int smb_init_uusb_mode(struct smb_chip *chip)
+{
+	int rc;
+
+	/* Put FSM in idle and switch to Type-C mode first */
+	rc = regmap_update_bits(chip->regmap,
+				chip->base + TYPE_C_INTRPT_ENB_SOFTWARE_CTRL,
+				TYPEC_DISABLE_CMD_BIT, TYPEC_DISABLE_CMD_BIT);
+	if (rc < 0)
+		return rc;
+
+	msleep(200);
+	rc = regmap_update_bits(chip->regmap, chip->base + TYPE_C_CFG,
+				TYPE_C_OR_U_USB_BIT, 0);
+	if (rc < 0)
+		return rc;
+
+	usleep_range(10000, 11000);
+	rc = regmap_update_bits(chip->regmap,
+				chip->base + TYPE_C_INTRPT_ENB_SOFTWARE_CTRL,
+				TYPEC_DISABLE_CMD_BIT, 0);
+	if (rc < 0)
+		return rc;
+
+	msleep(100);
+	/* Put FSM in idle and switch to micro-USB mode */
+	rc = regmap_update_bits(chip->regmap,
+				chip->base + TYPE_C_INTRPT_ENB_SOFTWARE_CTRL,
+				TYPEC_DISABLE_CMD_BIT, TYPEC_DISABLE_CMD_BIT);
+	if (rc < 0)
+		return rc;
+
+	msleep(200);
+	rc = regmap_update_bits(chip->regmap, chip->base + TYPE_C_CFG,
+				TYPE_C_OR_U_USB_BIT, TYPE_C_OR_U_USB_BIT);
+	if (rc < 0)
+		return rc;
+
+	usleep_range(10000, 11000);
+	return regmap_update_bits(chip->regmap,
+				  chip->base + TYPE_C_INTRPT_ENB_SOFTWARE_CTRL,
+				  TYPEC_DISABLE_CMD_BIT, 0);
+}
+
+static void smb_put_role_switch(void *data)
+{
+	struct smb_chip *chip = data;
+
+	usb_role_switch_put(chip->role_sw);
+}
+
+static void smb_disable_otg_vbus(void *data)
+{
+	struct smb_chip *chip = data;
+
+	if (chip->role_sw)
+		usb_role_switch_set_role(chip->role_sw, USB_ROLE_NONE);
+
+	if (chip->vbus_reg && chip->otg_enabled) {
+		regulator_disable(chip->vbus_reg);
+		chip->otg_enabled = false;
+	}
+}
+
+static void smb_uusb_otg_work(struct work_struct *work)
+{
+	struct smb_chip *chip = container_of(work, struct smb_chip,
+					     uusb_otg_work.work);
+	unsigned int stat;
+	enum usb_role role;
+	int online = 0;
+	bool otg;
+	int rc;
+
+	rc = regmap_read(chip->regmap, chip->base + TYPE_C_STATUS_3, &stat);
+	if (rc < 0) {
+		dev_err(chip->dev, "Couldn't read TYPE_C_STATUS_3: %d\n", rc);
+		return;
+	}
+
+	otg = !!(stat & (U_USB_GND_NOVBUS_BIT | U_USB_GND_BIT));
+
+	if (otg) {
+		if (chip->vbus_reg && !chip->otg_enabled) {
+			rc = regulator_enable(chip->vbus_reg);
+			if (rc < 0) {
+				dev_err(chip->dev,
+					"Couldn't enable OTG VBUS: %d\n", rc);
+				return;
+			}
+			chip->otg_enabled = true;
+		}
+
+		if (chip->role_sw) {
+			rc = usb_role_switch_set_role(chip->role_sw,
+						      USB_ROLE_HOST);
+			if (rc < 0) {
+				dev_err(chip->dev,
+					"Couldn't set host role: %d\n", rc);
+				if (chip->vbus_reg && chip->otg_enabled) {
+					regulator_disable(chip->vbus_reg);
+					chip->otg_enabled = false;
+				}
+			}
+		}
+		return;
+	}
+
+	rc = smb_get_prop_usb_online(chip, &online);
+	if (rc < 0)
+		online = 0;
+
+	role = online ? USB_ROLE_DEVICE : USB_ROLE_NONE;
+	if (chip->role_sw) {
+		rc = usb_role_switch_set_role(chip->role_sw, role);
+		if (rc < 0)
+			dev_err(chip->dev, "Couldn't set USB role %d: %d\n",
+				role, rc);
+	}
+
+	if (chip->vbus_reg && chip->otg_enabled) {
+		rc = regulator_disable(chip->vbus_reg);
+		if (rc < 0)
+			dev_err(chip->dev,
+				"Couldn't disable OTG VBUS: %d\n", rc);
+		else
+			chip->otg_enabled = false;
+	}
+}
+
+static irqreturn_t smb_handle_typec_change(int irq, void *data)
+{
+	struct smb_chip *chip = data;
+
+	cancel_delayed_work_sync(&chip->uusb_otg_work);
+	schedule_delayed_work(&chip->uusb_otg_work,
+			      msecs_to_jiffies(UUSB_OTG_DEGLITCH_MS));
+
+	return IRQ_HANDLED;
+}
+
 static irqreturn_t smb_handle_usb_plugin(int irq, void *data)
 {
 	struct smb_chip *chip = data;
@@ -825,6 +982,12 @@ static irqreturn_t smb_handle_usb_plugin(int irq, void *data)
 
 	schedule_delayed_work(&chip->status_change_work,
 			      msecs_to_jiffies(1500));
+
+	if (chip->micro_usb) {
+		cancel_delayed_work_sync(&chip->uusb_otg_work);
+		schedule_delayed_work(&chip->uusb_otg_work,
+				      msecs_to_jiffies(UUSB_OTG_DEGLITCH_MS));
+	}
 
 	return IRQ_HANDLED;
 }
@@ -1117,6 +1280,48 @@ static int smb_probe(struct platform_device *pdev)
 		return dev_err_probe(chip->dev, rc,
 				     "Failed to init status change work\n");
 
+	chip->micro_usb = device_property_read_bool(chip->dev, "qcom,micro-usb");
+	if (chip->micro_usb) {
+		chip->vbus_reg = devm_regulator_get_optional(chip->dev, "vbus");
+		if (IS_ERR(chip->vbus_reg)) {
+			rc = PTR_ERR(chip->vbus_reg);
+			if (rc != -ENODEV)
+				return dev_err_probe(chip->dev, rc,
+					"Couldn't get vbus regulator\n");
+			chip->vbus_reg = NULL;
+		}
+
+		chip->role_sw = usb_role_switch_get(chip->dev);
+		if (IS_ERR(chip->role_sw))
+			return dev_err_probe(chip->dev, PTR_ERR(chip->role_sw),
+					     "Couldn't get USB role switch\n");
+
+		if (chip->role_sw) {
+			rc = devm_add_action_or_reset(chip->dev,
+						      smb_put_role_switch,
+						      chip);
+			if (rc)
+				return rc;
+		}
+
+		rc = devm_add_action_or_reset(chip->dev, smb_disable_otg_vbus,
+					      chip);
+		if (rc)
+			return rc;
+
+		rc = devm_delayed_work_autocancel(chip->dev,
+						  &chip->uusb_otg_work,
+						  smb_uusb_otg_work);
+		if (rc)
+			return dev_err_probe(chip->dev, rc,
+					     "Failed to init OTG work\n");
+
+		rc = smb_init_uusb_mode(chip);
+		if (rc < 0)
+			return dev_err_probe(chip->dev, rc,
+					     "Couldn't configure micro-USB mode\n");
+	}
+
 	if (power_supply_battery_info_has_prop(chip->batt_info,
 					       POWER_SUPPLY_PROP_CONSTANT_CHARGE_VOLTAGE_MAX)) {
 		float_voltage_uv =
@@ -1178,6 +1383,13 @@ skip_float_voltage:
 				     "Couldn't get irq chg-state-change\n");
 	}
 
+	if (chip->micro_usb) {
+		rc = smb_init_irq(chip, &irq, "type-c-change",
+				  smb_handle_typec_change);
+		if (rc < 0)
+			return rc;
+	}
+
 	devm_device_init_wakeup(chip->dev);
 
 	rc = devm_pm_set_wake_irq(chip->dev, chip->cable_irq);
@@ -1204,6 +1416,9 @@ skip_float_voltage:
 
 	/* Initialise charger state */
 	schedule_delayed_work(&chip->status_change_work, 0);
+
+	if (chip->micro_usb)
+		schedule_delayed_work(&chip->uusb_otg_work, 0);
 
 	return 0;
 }

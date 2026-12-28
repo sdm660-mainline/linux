@@ -20,7 +20,7 @@ properties:
 
   interrupts:
     minItems: 4
-    maxItems: 5
+    maxItems: 6
 
   interrupt-names:
     minItems: 4
@@ -30,6 +30,7 @@ properties:
       - const: wdog-bark
       - const: usbin-icl-change
       - const: chg-state-change
+      - const: type-c-change
 
   io-channels:
     items:
@@ -42,6 +43,21 @@ properties:
       - const: usbin_v
 
   monitored-battery: true
+
+  qcom,micro-usb:
+    type: boolean
+    description:
+      Configure the charger FSM for micro-USB ID-pin detection instead of
+      Type-C CC detection.
+
+  vbus-supply:
+    description:
+      Regulator providing 5V OTG VBUS output in micro-USB host mode.
+
+  port:
+    $ref: /schemas/graph.yaml#/properties/port
+    description:
+      OF graph port connected to the USB role switch.
 
 required:
   - compatible

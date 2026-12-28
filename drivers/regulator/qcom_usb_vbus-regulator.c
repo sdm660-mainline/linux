@@ -4,6 +4,7 @@
 //
 // Copyright (c) 2020, The Linux Foundation. All rights reserved.
 
+#include <linux/delay.h>
 #include <linux/module.h>
 #include <linux/err.h>
 #include <linux/kernel.h>
@@ -13,12 +14,16 @@
 #include <linux/regulator/of_regulator.h>
 #include <linux/regmap.h>
 
+#define OTG_STATUS			0x09
+#define BOOST_SOFTSTART_DONE_BIT	BIT(3)
 #define CMD_OTG				0x40
 #define OTG_EN				BIT(0)
 #define OTG_CURRENT_LIMIT_CFG		0x52
 #define OTG_CURRENT_LIMIT_MASK		GENMASK(2, 0)
 #define OTG_CFG				0x53
 #define OTG_EN_SRC_CFG			BIT(1)
+#define OTG_ENG_OTG_CFG			0xc0
+#define ENG_BUCKBOOST_HALT1_8_MODE_BIT	BIT(0)
 
 #define PM4125_VBOOST_EN		0x50
 #define PM4125_VBOOST_SEL		0x52
@@ -39,6 +44,13 @@ struct qcom_usb_vbus_reg_data {
 	const unsigned int *volt_table;
 	unsigned int n_voltages;
 	const struct regulator_ops *ops;
+	bool otg_wa;
+};
+
+struct qcom_usb_vbus_reg {
+	struct regmap *regmap;
+	u32 base;
+	u8 csel;
 };
 
 static const unsigned int curr_table[] = {
@@ -68,6 +80,119 @@ static const struct qcom_usb_vbus_reg_data pm8150b_data = {
 	.ops = &qcom_usb_vbus_reg_ops,
 };
 
+static const unsigned int pm660_curr_table[] = {
+	250000, 500000, 750000, 1000000, 1250000, 1500000, 1750000, 2000000,
+};
+
+/* Selector indices for 250 mA, 500 mA, 1000 mA, and 1500 mA */
+static const u8 pm660_otg_wa_sels[] = { 0, 1, 3, 5 };
+
+static int qcom_usb_vbus_pm660_enable(struct regulator_dev *rdev)
+{
+	struct qcom_usb_vbus_reg *vbus = rdev_get_drvdata(rdev);
+	unsigned int stat, delay;
+	int ret, i, retry;
+
+	ret = regmap_update_bits(vbus->regmap, vbus->base + OTG_ENG_OTG_CFG,
+				 ENG_BUCKBOOST_HALT1_8_MODE_BIT,
+				 ENG_BUCKBOOST_HALT1_8_MODE_BIT);
+	if (ret < 0)
+		return ret;
+
+	for (i = 0; i < ARRAY_SIZE(pm660_otg_wa_sels); i++) {
+		ret = regmap_update_bits(vbus->regmap,
+					 vbus->base + OTG_CURRENT_LIMIT_CFG,
+					 OTG_CURRENT_LIMIT_MASK,
+					 pm660_otg_wa_sels[i]);
+		if (ret < 0)
+			goto err_disable;
+
+		ret = regmap_update_bits(vbus->regmap, vbus->base + CMD_OTG,
+					 OTG_EN, OTG_EN);
+		if (ret < 0)
+			goto err_disable;
+
+		for (retry = 0; retry < 16; retry++) {
+			delay = (retry > 5) ? 9000 : 2000;
+			usleep_range(delay, delay + 100);
+
+			ret = regmap_read(vbus->regmap,
+					  vbus->base + OTG_STATUS, &stat);
+			if (ret < 0)
+				goto err_disable;
+
+			if (stat & BOOST_SOFTSTART_DONE_BIT)
+				return regmap_update_bits(vbus->regmap,
+					vbus->base + OTG_CURRENT_LIMIT_CFG,
+					OTG_CURRENT_LIMIT_MASK, vbus->csel);
+		}
+
+		ret = regmap_update_bits(vbus->regmap, vbus->base + CMD_OTG,
+					 OTG_EN, 0);
+		if (ret < 0)
+			goto err_clear_halt;
+	}
+
+	ret = -ETIMEDOUT;
+
+err_disable:
+	regmap_update_bits(vbus->regmap, vbus->base + CMD_OTG, OTG_EN, 0);
+err_clear_halt:
+	regmap_update_bits(vbus->regmap, vbus->base + OTG_CURRENT_LIMIT_CFG,
+			   OTG_CURRENT_LIMIT_MASK, 0);
+	regmap_update_bits(vbus->regmap, vbus->base + OTG_ENG_OTG_CFG,
+			   ENG_BUCKBOOST_HALT1_8_MODE_BIT, 0);
+	return ret;
+}
+
+static int qcom_usb_vbus_pm660_disable(struct regulator_dev *rdev)
+{
+	struct qcom_usb_vbus_reg *vbus = rdev_get_drvdata(rdev);
+	unsigned int val;
+	int ret;
+
+	ret = regmap_read(vbus->regmap, vbus->base + OTG_CURRENT_LIMIT_CFG,
+			  &val);
+	if (ret < 0)
+		return ret;
+
+	vbus->csel = val & OTG_CURRENT_LIMIT_MASK;
+
+	ret = regmap_update_bits(vbus->regmap,
+				 vbus->base + OTG_CURRENT_LIMIT_CFG,
+				 OTG_CURRENT_LIMIT_MASK, 0);
+	if (ret < 0)
+		return ret;
+
+	ret = regmap_update_bits(vbus->regmap, vbus->base + CMD_OTG,
+				 OTG_EN, 0);
+	if (ret < 0)
+		return ret;
+
+	return regmap_update_bits(vbus->regmap, vbus->base + OTG_ENG_OTG_CFG,
+				  ENG_BUCKBOOST_HALT1_8_MODE_BIT, 0);
+}
+
+static const struct regulator_ops qcom_usb_vbus_pm660_reg_ops = {
+	.enable = qcom_usb_vbus_pm660_enable,
+	.disable = qcom_usb_vbus_pm660_disable,
+	.is_enabled = regulator_is_enabled_regmap,
+	.get_current_limit = regulator_get_current_limit_regmap,
+	.set_current_limit = regulator_set_current_limit_regmap,
+};
+
+static const struct qcom_usb_vbus_reg_data pm660_data = {
+	.cmd_otg = CMD_OTG,
+	.otg_cfg = OTG_CFG,
+	.otg_en_src_cfg = OTG_EN_SRC_CFG,
+	.csel_reg = OTG_CURRENT_LIMIT_CFG,
+	.csel_mask = OTG_CURRENT_LIMIT_MASK,
+	.curr_table = pm660_curr_table,
+	.n_current_limits = ARRAY_SIZE(pm660_curr_table),
+	.ops = &qcom_usb_vbus_pm660_reg_ops,
+	.otg_wa = true,
+};
+
 static const struct regulator_ops qcom_usb_vbus_pm4125_reg_ops = {
 	.enable = regulator_enable_regmap,
 	.disable = regulator_disable_regmap,
@@ -95,8 +220,10 @@ static int qcom_usb_vbus_regulator_probe(struct platform_device *pdev)
 	struct regulator_dev *rdev;
 	struct regulator_desc *rdesc;
 	struct regmap *regmap;
+	struct qcom_usb_vbus_reg *vbus;
 	struct regulator_config config = { };
 	struct regulator_init_data *init_data;
+	unsigned int val;
 	int ret;
 	u32 base;
 
@@ -145,7 +272,15 @@ static int qcom_usb_vbus_regulator_probe(struct platform_device *pdev)
 	if (!init_data)
 		return -ENOMEM;
 
+	vbus = devm_kzalloc_obj(dev, *vbus);
+	if (!vbus)
+		return -ENOMEM;
+
+	vbus->regmap = regmap;
+	vbus->base = base;
+
 	config.dev = dev;
+	config.driver_data = vbus;
 	config.init_data = init_data;
 	config.of_node = dev->of_node;
 	config.regmap = regmap;
@@ -157,6 +292,18 @@ static int qcom_usb_vbus_regulator_probe(struct platform_device *pdev)
 		return ret;
 	}
 
+	if (data->otg_wa) {
+		ret = regmap_read(regmap, base + OTG_CURRENT_LIMIT_CFG, &val);
+		if (ret < 0)
+			return ret;
+		vbus->csel = val & OTG_CURRENT_LIMIT_MASK;
+
+		ret = regmap_update_bits(regmap, base + OTG_CURRENT_LIMIT_CFG,
+					 OTG_CURRENT_LIMIT_MASK, 0);
+		if (ret < 0)
+			return ret;
+	}
+
 	/* Disable HW logic for VBUS enable */
 	regmap_update_bits(regmap, base + data->otg_cfg, data->otg_en_src_cfg, 0);
 
@@ -166,6 +313,7 @@ static int qcom_usb_vbus_regulator_probe(struct platform_device *pdev)
 static const struct of_device_id qcom_usb_vbus_regulator_match[] = {
 	{ .compatible = "qcom,pm8150b-vbus-reg", .data = &pm8150b_data },
 	{ .compatible = "qcom,pm4125-vbus-reg",  .data = &pm4125_data },
+	{ .compatible = "qcom,pm660-vbus-reg",   .data = &pm660_data },
 	{ }
 };
 MODULE_DEVICE_TABLE(of, qcom_usb_vbus_regulator_match);

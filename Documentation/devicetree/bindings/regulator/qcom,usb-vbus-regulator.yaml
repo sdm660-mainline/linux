@@ -21,12 +21,17 @@ description: |
   voltage selector supporting output voltages of 4.25 V, 4.5 V, 4.75 V
   and 5.0 V.
 
+  The pm660 variant uses the same register layout as pm8150b with a
+  different OTG current-limit table supporting 250 mA to 2000 mA in
+  250 mA steps, and requires a soft-start current ramp sequence.
+
 properties:
   compatible:
     oneOf:
       - enum:
           - qcom,pm8150b-vbus-reg
           - qcom,pm4125-vbus-reg
+          - qcom,pm660-vbus-reg
       - items:
           - enum:
               - qcom,pm6150-vbus-reg
@@ -49,6 +54,7 @@ allOf:
               - qcom,pm6150-vbus-reg
               - qcom,pm7250b-vbus-reg
               - qcom,pmi632-vbus-reg
+              - qcom,pm660-vbus-reg
     then:
       required:
         - regulator-min-microamp
