@@ -46,5 +46,5 @@
 };
 
 &panel {
-	compatible = "txd,td4310-x00td";
+	compatible = "txdkj,td4310-x00td";
 };
