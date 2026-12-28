@@ -28,5 +28,5 @@
 };
 
 &panel {
-	compatible = "txd,txdi600yanpa-43v3", "novatek,nt36672a";
+	compatible = "txdkj,txdi600yanpa-43v3", "novatek,nt36672a";
 };
