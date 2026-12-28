@@ -383,7 +383,7 @@ static const struct of_device_id synaptics_td4310_of_match[] = {
 	{ .compatible = "syna,td4310", .data = &syna_td4310_desc },
 	{ .compatible = "tianma,tl060fvms47-00", .data = &tianma_tl060fvms47_desc },
 	{ .compatible = "shenchao,pt060jc-04n", .data = &shenchao_pt060jc_desc },
-	{ .compatible = "txd,td4310-x00td", .data = &txd_x00td_td4310_desc },
+	{ .compatible = "txdkj,td4310-x00td", .data = &txd_x00td_td4310_desc },
 	{ /* sentinel */ }
 };
 MODULE_DEVICE_TABLE(of, synaptics_td4310_of_match);
