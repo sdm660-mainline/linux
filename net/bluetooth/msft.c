@@ -1133,7 +1133,7 @@ void msft_vendor_evt(struct hci_dev *hdev, void *data, struct sk_buff *skb)
 	 */
 	if (msft->evt_prefix_len > 0) {
 		if (skb->len < msft->evt_prefix_len)
-			return;
+			goto unlock;
 
 		evt_prefix = msft_skb_pull(hdev, skb, 0, msft->evt_prefix_len);
 		if (!evt_prefix)
