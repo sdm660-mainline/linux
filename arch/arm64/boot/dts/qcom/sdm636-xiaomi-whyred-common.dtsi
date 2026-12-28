@@ -278,7 +278,19 @@
 
 &pm660_charger {
 	monitored-battery = <&battery>;
+	qcom,micro-usb;
+	vbus-supply = <&pm660_vbus>;
 
+	status = "okay";
+
+	port {
+		pm660_charger_role_out: endpoint {
+			remote-endpoint = <&usb3_role_in>;
+		};
+	};
+};
+
+&pm660_vbus {
 	status = "okay";
 };
 
@@ -746,7 +758,15 @@
 	maximum-speed = "high-speed";
 	phys = <&qusb2phy0>;
 	phy-names = "usb2-phy";
-	dr_mode = "peripheral";
+	dr_mode = "otg";
+	usb-role-switch;
+	role-switch-default-mode = "peripheral";
+
+	port {
+		usb3_role_in: endpoint {
+			remote-endpoint = <&pm660_charger_role_out>;
+		};
+	};
 };
 
 &venus {
