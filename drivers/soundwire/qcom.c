@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0
 // Copyright (c) 2019, Linaro Limited
 
+#include <linux/cleanup.h>
 #include <linux/clk.h>
 #include <linux/completion.h>
 #include <linux/interrupt.h>
@@ -30,6 +31,7 @@
 #define SWRM_EE_CPU						SWRM_EE_CPU1
 #define SWRM_FRM_GEN_ENABLED					BIT(0)
 #define SWRM_VERSION_1_3_0					0x01030000
+#define SWRM_VERSION_1_4_0					0x01040000
 #define SWRM_VERSION_1_5_1					0x01050001
 #define SWRM_VERSION_1_7_0					0x01070000
 #define SWRM_VERSION_2_0_0					0x02000000
@@ -125,10 +127,6 @@
 #define SWRM_DP_PORT_CTRL_EN_CHAN_SHFT				0x18
 #define SWRM_DP_PORT_CTRL_OFFSET2_SHFT				0x10
 #define SWRM_DP_PORT_CTRL_OFFSET1_SHFT				0x08
-#define SWRM_AHB_BRIDGE_WR_DATA_0				0xc85
-#define SWRM_AHB_BRIDGE_WR_ADDR_0				0xc89
-#define SWRM_AHB_BRIDGE_RD_ADDR_0				0xc8d
-#define SWRM_AHB_BRIDGE_RD_DATA_0				0xc91
 
 #define SWRM_REG_VAL_PACK(data, dev, id, reg)	\
 			((reg) | ((id) << 16) | ((dev) << 20) | ((data) << 24))
@@ -187,12 +185,21 @@ enum {
 	SWRM_OFFSET_DP_SAMPLECTRL2_BANK,
 };
 
+struct qcom_swrm_ahb_offsets {
+	u16 wr_data;
+	u16 wr_addr;
+	u16 rd_addr;
+	u16 rd_data;
+	u16 xfer_delay_us;
+};
+
 struct qcom_swrm_ctrl {
 	struct sdw_bus bus;
 	struct device *dev;
 	struct regmap *regmap;
 	u32 max_reg;
 	const unsigned int *reg_layout;
+	const struct qcom_swrm_ahb_offsets *ahb_offsets;
 	void __iomem *mmio;
 	struct reset_control *audio_cgcr;
 #ifdef CONFIG_DEBUG_FS
@@ -200,6 +207,8 @@ struct qcom_swrm_ctrl {
 #endif
 	struct completion broadcast;
 	struct completion enumeration;
+	/* Serializes AHB bridge register transactions */
+	struct mutex io_lock;
 	/* Port alloc/free lock */
 	struct mutex port_lock;
 	struct clk *hclk;
@@ -238,6 +247,28 @@ struct qcom_swrm_data {
 	u32 max_reg;
 	const unsigned int *reg_layout;
 	u32 ee;
+	const struct qcom_swrm_ahb_offsets *ahb_offsets;
+};
+
+static const struct qcom_swrm_ahb_offsets swrm_wcd_ahb_offsets = {
+	.wr_data = 0xc85,
+	.wr_addr = 0xc89,
+	.rd_addr = 0xc8d,
+	.rd_data = 0xc91,
+	.xfer_delay_us = 0,
+};
+
+/*
+ * SDM660 AHB bridge registers sit on page 0x0c of the parent WSA codec
+ * regmap (0x00a4..0x00d4). The 100 us delay lets prior bridge transfers
+ * and RD_DONE settle before the next access.
+ */
+static const struct qcom_swrm_ahb_offsets swrm_sdm660_ahb_offsets = {
+	.wr_data = 0x00a4,
+	.wr_addr = 0x00b4,
+	.rd_addr = 0x00c4,
+	.rd_data = 0x00d4,
+	.xfer_delay_us = 100,
 };
 
 static const unsigned int swrm_v1_3_reg_layout[] = {
@@ -265,6 +296,15 @@ static const struct qcom_swrm_data swrm_v1_3_data = {
 	.max_reg = SWR_V1_3_MSTR_MAX_REG_ADDR,
 	.reg_layout = swrm_v1_3_reg_layout,
 	.ee = SWRM_EE_CPU,
+};
+
+static const struct qcom_swrm_data swrm_v1_4_data = {
+	.default_rows = 48,
+	.default_cols = 16,
+	.max_reg = SWR_V1_3_MSTR_MAX_REG_ADDR,
+	.reg_layout = swrm_v1_3_reg_layout,
+	.ee = SWRM_EE_CPU,
+	.ahb_offsets = &swrm_sdm660_ahb_offsets,
 };
 
 static const struct qcom_swrm_data swrm_v1_5_data = {
@@ -382,22 +422,40 @@ static void qcom_swrm_set_ee_register_layout(struct qcom_swrm_ctrl *ctrl,
 	ctrl->reg_layout_local[SWRM_REG_CMD_FIFO_RD_FIFO_ADDR] += ee_offset;
 }
 
+/*
+ * Access controller registers through the parent codec regmap AHB bridge.
+ * io_lock serializes each multi-register transaction, and xfer_delay_us
+ * lets prior transfers and RD_DONE settle.
+ */
 static int qcom_swrm_ahb_reg_read(struct qcom_swrm_ctrl *ctrl, int reg,
 				  u32 *val)
 {
+	const struct qcom_swrm_ahb_offsets *off = ctrl->ahb_offsets;
 	struct regmap *wcd_regmap = ctrl->regmap;
+	__le32 le_reg = cpu_to_le32(reg);
+	__le32 le_val;
 	int ret;
 
+	guard(mutex)(&ctrl->io_lock);
+
+	if (off->xfer_delay_us)
+		usleep_range(off->xfer_delay_us, off->xfer_delay_us + 5);
+
 	/* pg register + offset */
-	ret = regmap_bulk_write(wcd_regmap, SWRM_AHB_BRIDGE_RD_ADDR_0,
-			  (u8 *)&reg, 4);
+	ret = regmap_bulk_write(wcd_regmap, off->rd_addr, &le_reg,
+				sizeof(le_reg));
 	if (ret < 0)
 		return SDW_CMD_FAIL;
 
-	ret = regmap_bulk_read(wcd_regmap, SWRM_AHB_BRIDGE_RD_DATA_0,
-			       val, 4);
+	if (off->xfer_delay_us)
+		usleep_range(off->xfer_delay_us, off->xfer_delay_us + 5);
+
+	ret = regmap_bulk_read(wcd_regmap, off->rd_data, &le_val,
+			       sizeof(le_val));
 	if (ret < 0)
 		return SDW_CMD_FAIL;
+
+	*val = le32_to_cpu(le_val);
 
 	return SDW_CMD_OK;
 }
@@ -405,17 +463,27 @@ static int qcom_swrm_ahb_reg_read(struct qcom_swrm_ctrl *ctrl, int reg,
 static int qcom_swrm_ahb_reg_write(struct qcom_swrm_ctrl *ctrl,
 				   int reg, int val)
 {
+	const struct qcom_swrm_ahb_offsets *off = ctrl->ahb_offsets;
 	struct regmap *wcd_regmap = ctrl->regmap;
+	__le32 le_reg = cpu_to_le32(reg);
+	__le32 le_val = cpu_to_le32(val);
 	int ret;
+
+	guard(mutex)(&ctrl->io_lock);
+
+	if (off->xfer_delay_us)
+		usleep_range(off->xfer_delay_us, off->xfer_delay_us + 5);
+
 	/* pg register + offset */
-	ret = regmap_bulk_write(wcd_regmap, SWRM_AHB_BRIDGE_WR_DATA_0,
-			  (u8 *)&val, 4);
+	ret = regmap_bulk_write(wcd_regmap, off->wr_data, &le_val,
+				sizeof(le_val));
 	if (ret)
 		return SDW_CMD_FAIL;
 
+	/* Data must be staged before the address write latches the transfer */
 	/* write address register */
-	ret = regmap_bulk_write(wcd_regmap, SWRM_AHB_BRIDGE_WR_ADDR_0,
-			  (u8 *)&reg, 4);
+	ret = regmap_bulk_write(wcd_regmap, off->wr_addr, &le_reg,
+				sizeof(le_reg));
 	if (ret)
 		return SDW_CMD_FAIL;
 
@@ -558,7 +626,7 @@ static int qcom_swrm_cmd_fifo_wr_cmd(struct qcom_swrm_ctrl *ctrl, u8 cmd_data,
 	/* Its assumed that write is okay as we do not get any status back */
 	ctrl->reg_write(ctrl, ctrl->reg_layout[SWRM_REG_CMD_FIFO_WR_CMD], val);
 
-	if (ctrl->version <= SWRM_VERSION_1_3_0)
+	if (ctrl->version <= SWRM_VERSION_1_4_0)
 		usleep_range(150, 155);
 
 	if (cmd_id == SWR_BROADCAST_CMD_ID) {
@@ -774,7 +842,7 @@ static irqreturn_t qcom_swrm_wake_irq_handler(int irq, void *dev_id)
 static irqreturn_t qcom_swrm_irq_handler(int irq, void *dev_id)
 {
 	struct qcom_swrm_ctrl *ctrl = dev_id;
-	u32 value, intr_sts, intr_sts_masked, slave_status;
+	u32 value, intr_sts, intr_sts_masked, slave_status = 0;
 	u32 i;
 	int devnum;
 	int ret = IRQ_HANDLED;
@@ -1500,9 +1568,14 @@ static int qcom_swrm_get_port_config(struct qcom_swrm_ctrl *ctrl)
 {
 	struct device_node *np = ctrl->dev->of_node;
 	struct qcom_swrm_port_config *pcfg;
-	int i, ret, val;
+	u32 val = 0;
+	int i, ret;
 
-	ctrl->reg_read(ctrl, SWRM_COMP_PARAMS, &val);
+	ret = ctrl->reg_read(ctrl, SWRM_COMP_PARAMS, &val);
+	if (ret != SDW_CMD_OK) {
+		dev_err(ctrl->dev, "Failed to read SWRM_COMP_PARAMS (%d)\n", ret);
+		return -EIO;
+	}
 
 	ctrl->num_dout_ports = FIELD_GET(SWRM_COMP_PARAMS_DOUT_PORTS_MASK, val);
 	ctrl->num_din_ports = FIELD_GET(SWRM_COMP_PARAMS_DIN_PORTS_MASK, val);
@@ -1557,7 +1630,7 @@ static int qcom_swrm_get_port_config(struct qcom_swrm_ctrl *ctrl)
 		ret = of_property_read_u8_index(np, "qcom,ports-block-pack-mode",
 						i, &pcfg->bp_mode);
 		if (ret) {
-			if (ctrl->version <= SWRM_VERSION_1_3_0)
+			if (ctrl->version <= SWRM_VERSION_1_4_0)
 				pcfg->bp_mode = SWR_INVALID_PARAM;
 			else
 				return ret;
@@ -1620,6 +1693,7 @@ static int qcom_swrm_probe(struct platform_device *pdev)
 	struct sdw_bus_params *params;
 	struct qcom_swrm_ctrl *ctrl;
 	const struct qcom_swrm_data *data;
+	bool use_ahb;
 	int ret;
 	u32 val;
 
@@ -1636,14 +1710,18 @@ static int qcom_swrm_probe(struct platform_device *pdev)
 	ctrl->reg_layout = data->reg_layout;
 	ctrl->rows_index = sdw_find_row_index(data->default_rows);
 	ctrl->cols_index = sdw_find_col_index(data->default_cols);
+	mutex_init(&ctrl->io_lock);
+
+	use_ahb = !!data->ahb_offsets;
 #if IS_REACHABLE(CONFIG_SLIMBUS)
-	if (dev->parent->bus == &slimbus_bus) {
-#else
-	if (false) {
+	if (dev->parent && dev->parent->bus == &slimbus_bus)
+		use_ahb = true;
 #endif
+	if (use_ahb) {
+		ctrl->ahb_offsets = data->ahb_offsets ?: &swrm_wcd_ahb_offsets;
 		ctrl->reg_read = qcom_swrm_ahb_reg_read;
 		ctrl->reg_write = qcom_swrm_ahb_reg_write;
-		ctrl->regmap = dev_get_regmap(dev->parent, NULL);
+		ctrl->regmap = dev->parent ? dev_get_regmap(dev->parent, NULL) : NULL;
 		if (!ctrl->regmap)
 			return -EINVAL;
 	} else {
@@ -1675,7 +1753,11 @@ static int qcom_swrm_probe(struct platform_device *pdev)
 		goto err_init;
 	}
 
-	clk_prepare_enable(ctrl->hclk);
+	ret = clk_prepare_enable(ctrl->hclk);
+	if (ret) {
+		dev_err(dev, "Failed to enable iface clock (%d)\n", ret);
+		goto err_init;
+	}
 
 	ctrl->dev = dev;
 	dev_set_drvdata(&pdev->dev, ctrl);
@@ -1737,7 +1819,7 @@ static int qcom_swrm_probe(struct platform_device *pdev)
 
 	ctrl->bus.controller_id = -1;
 
-	if (ctrl->version > SWRM_VERSION_1_3_0) {
+	if (ctrl->version > SWRM_VERSION_1_4_0) {
 		ctrl->reg_read(ctrl, SWRM_COMP_MASTER_ID, &val);
 		ctrl->bus.controller_id = val;
 	}
@@ -1907,6 +1989,7 @@ static const struct dev_pm_ops swrm_dev_pm_ops = {
 
 static const struct of_device_id qcom_swrm_of_match[] = {
 	{ .compatible = "qcom,soundwire-v1.3.0", .data = &swrm_v1_3_data },
+	{ .compatible = "qcom,soundwire-v1.4.0", .data = &swrm_v1_4_data },
 	{ .compatible = "qcom,soundwire-v1.5.1", .data = &swrm_v1_5_data },
 	{ .compatible = "qcom,soundwire-v1.6.0", .data = &swrm_v1_6_data },
 	{ .compatible = "qcom,soundwire-v1.7.0", .data = &swrm_v1_5_data },

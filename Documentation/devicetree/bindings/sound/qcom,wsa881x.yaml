@@ -20,7 +20,9 @@ allOf:
 
 properties:
   compatible:
-    const: sdw10217201000
+    enum:
+      - sdw10217201000
+      - sdw10217211000
 
   reg:
     maxItems: 1
@@ -28,6 +30,14 @@ properties:
   powerdown-gpios:
     description: GPIO spec for Powerdown/Shutdown line to use
     maxItems: 1
+
+  qcom,port-mapping:
+    description:
+      Specifies static port mapping between slave and master ports.
+      In the order of slave port index.
+    $ref: /schemas/types.yaml#/definitions/uint32-array
+    minItems: 4
+    maxItems: 4
 
   '#thermal-sensor-cells':
     const: 0

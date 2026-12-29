@@ -2343,6 +2343,50 @@
 			status = "disabled";
 		};
 
+		wsa_codec: audio-codec@152c1000 {
+			compatible = "qcom,sdm660-lpass-wsa-codec";
+			reg = <0x152c1000 0x400>;
+
+			clocks = <&q6afecc LPASS_CLK_ID_INT_MCLK_1 LPASS_CLK_ATTRIBUTE_COUPLE_NO>,
+				 <&q6afecc LPASS_CLK_ID_SWR_NPL_CLK LPASS_CLK_ATTRIBUTE_COUPLE_NO>;
+			clock-names = "mclk", "npl";
+
+			assigned-clocks = <&q6afecc LPASS_CLK_ID_INT_MCLK_1
+					   LPASS_CLK_ATTRIBUTE_COUPLE_NO>,
+					  <&q6afecc LPASS_CLK_ID_SWR_NPL_CLK
+					   LPASS_CLK_ATTRIBUTE_COUPLE_NO>;
+			assigned-clock-rates = <9600000>, <153600000>;
+
+			#clock-cells = <0>;
+			clock-output-names = "swr_clk";
+			#sound-dai-cells = <1>;
+
+			status = "disabled";
+
+			swr_wsa: soundwire {
+				compatible = "qcom,soundwire-v1.4.0";
+
+				interrupts = <GIC_SPI 161 IRQ_TYPE_LEVEL_HIGH>;
+				interrupt-names = "core";
+
+				clocks = <&wsa_codec>;
+				clock-names = "iface";
+
+				#sound-dai-cells = <1>;
+				#address-cells = <2>;
+				#size-cells = <0>;
+
+				qcom,ports-sinterval-low = /bits/ 8 <0x07 0x1f 0x3f 0x07 0x1f 0x3f
+								     0x0f 0x0f 0xff 0xff 0xff 0xff>;
+				qcom,ports-offset1 = /bits/ 8 <0x01 0x02 0x0c 0x06 0x12 0x0d
+							       0x07 0x0a 0xff 0xff 0xff 0xff>;
+				qcom,ports-offset2 = /bits/ 8 <0x00 0x00 0x1f 0x00 0x00 0x1f
+							       0x00 0x00 0xff 0xff 0xff 0xff>;
+
+				status = "disabled";
+			};
+		};
+
 		adsp_pil: remoteproc@15700000 {
 			compatible = "qcom,sdm660-adsp-pas";
 			reg = <0x15700000 0x4040>;
