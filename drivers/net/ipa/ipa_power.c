@@ -124,11 +124,27 @@ static void ipa_power_disable(struct ipa *ipa)
 static int ipa_runtime_suspend(struct device *dev)
 {
 	struct ipa *ipa = dev_get_drvdata(dev);
+	int ret;
 
 	/* Endpoints aren't usable until setup is complete */
 	if (ipa->setup_complete) {
-		ipa_endpoint_suspend(ipa);
-		gsi_suspend(&ipa->gsi);
+		ret = ipa_endpoint_suspend(ipa);
+		if (ret) {
+			/* A channel failed to quiesce: undo the
+			 * partial suspend and keep the device active;
+			 * powering down now would gate the clocks and
+			 * interconnects while DMA is still in flight.
+			 * Return -EBUSY (not the underlying error): any
+			 * other error is latched into dev->power.runtime_error
+			 * by rpm_suspend() and would poison every later
+			 * pm_runtime_get() permanently.  -EBUSY aborts the
+			 * suspend without latching.
+			 */
+			ipa_endpoint_resume(ipa);
+			return -EBUSY;
+		}
+
+		ipa_dma_suspend(&ipa->dma_subsys);
 	}
 
 	ipa_power_disable(ipa);
@@ -147,7 +163,7 @@ static int ipa_runtime_resume(struct device *dev)
 
 	/* Endpoints aren't usable until setup is complete */
 	if (ipa->setup_complete) {
-		gsi_resume(&ipa->gsi);
+		ipa_dma_resume(&ipa->dma_subsys);
 		ipa_endpoint_resume(ipa);
 	}
 
@@ -157,6 +173,7 @@ static int ipa_runtime_resume(struct device *dev)
 static int ipa_suspend(struct device *dev)
 {
 	struct ipa *ipa = dev_get_drvdata(dev);
+	int ret;
 
 	/* Increment the disable depth to ensure that the IRQ won't
 	 * be re-enabled until the matching _enable call in
@@ -169,7 +186,16 @@ static int ipa_suspend(struct device *dev)
 	 */
 	ipa_interrupt_irq_disable(ipa);
 
-	return pm_runtime_force_suspend(dev);
+	ret = pm_runtime_force_suspend(dev);
+	if (ret)
+		/* Force-suspend failed (e.g. runtime suspend aborted):
+		 * the device was not suspended, so ipa_resume() will
+		 * not run; restore the IRQ instead of leaving it
+		 * permanently masked.
+		 */
+		ipa_interrupt_irq_enable(ipa);
+
+	return ret;
 }
 
 static int ipa_resume(struct device *dev)
