@@ -109,11 +109,12 @@ struct qmi_elem_info sns_reg_group_resp_ei[] = {
  static const struct group_map_entry group_map[] = {
 	{ 0, 0x0000, 0x018 },
 	{ 10, 0x0800, 0x018 },
-	{ 20, 0x3000, 0x3a }, // FIXME or size=0x7e for some?
+	{ 20, 0x3000, 0x07e },
 	{ 50, 0x0900, 0x005 },
-	{ 1000, 0x0a00, 0x003 },
-	{ 1001, 0x0b00, 0x003 },
+	{ 1000, 0x0a00, 0x00f },
+	{ 1001, 0x0b00, 0x00f },
 	{ 1010, 0x0c00, 0x003 },
+	{ 1011, 0x6900, 0x003 },
 	{ 1020, 0x0d00, 0x003 },
 	{ 1030, 0x4100, 0x018 },
 	{ 1040, 0x0100, 0x080 },
@@ -152,6 +153,7 @@ struct qmi_elem_info sns_reg_group_resp_ei[] = {
 	{ 2699, 0x2d00, 0x100 },
 	{ 2700, 0x1d00, 0x0e0 },
 	{ 2701, 0x1e00, 0x0e0 },
+	{ 2710, 0x6a00, 0x100 },
 	{ 2800, 0x1f00, 0x022 },
 	{ 2900, 0x2000, 0x004 },
 	{ 2910, 0x2100, 0x004 },
@@ -162,7 +164,7 @@ struct qmi_elem_info sns_reg_group_resp_ei[] = {
 	{ 2960, 0x2800, 0x004 },
 	{ 2970, 0x2900, 0x08f },
 	{ 2971, 0x2b00, 0x016 },
-	{ 2980, 0x2a00, 0x3a },  // FIXME or size=0x7e for some?
+	{ 2980, 0x2a00, 0x07e },
 	{ 2990, 0x2c00, 0x020 },
 	{ 3000, 0x2e00, 0x100 },
 	{ 3010, 0x3100, 0x100 },
@@ -203,11 +205,19 @@ struct qmi_elem_info sns_reg_group_resp_ei[] = {
 	{ 3327, 0x5d00, 0x00e },
 	{ 3328, 0x5e00, 0x00e },
 	{ 3329, 0x5f00, 0x00e },
+	{ 3330, 0x6200, 0x0e9 },
+	{ 3331, 0x6300, 0x07c },
 	{ 3400, 0x6100, 0x01c },
+	{ 10000, 0x6400, 0x018 },
+	{ 10001, 0x6500, 0x004 },
+	{ 10002, 0x6600, 0x002 },
+	{ 10003, 0x6700, 0x008 },
+	{ 10004, 0x6800, 0x01e },
+	{ 10007, 0x6b00, 0x022 },
 	{ /* sentinel */}
 };
 
-static const struct group_map_entry *group_map_entry_by_id(short gid)
+static const struct group_map_entry *group_map_entry_by_id(unsigned short gid)
 {
 	const struct group_map_entry *entry;
 	int index = 0;
@@ -344,7 +354,7 @@ static void qcom_sns_reg_get_group_req_handler(
 		/* bounds check */
 		if (!__qcom_sns_reg_data->fw
 			|| group->offset >= __qcom_sns_reg_data->fw->size
-			|| (group->offset + group->size) >= __qcom_sns_reg_data->fw->size)
+			|| (group->offset + group->size) > __qcom_sns_reg_data->fw->size)
 		{
 			sns_reg_err("no firmware or it is buggy!\n");
 		} else {
