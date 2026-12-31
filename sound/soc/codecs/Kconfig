@@ -1128,7 +1128,7 @@ config SND_SOC_CS47L24
 	select SND_SOC_WM_ADSP
 
 config SND_SOC_CS47L35
-	tristate
+	tristate "Cirrus Logic CS47L35 CODEC"
 	depends on MFD_CS47L35
 
 config SND_SOC_CS47L85
@@ -1437,6 +1437,15 @@ config SND_SOC_MADERA
 	default m if SND_SOC_CS47L85=m
 	default m if SND_SOC_CS47L90=m
 	default m if SND_SOC_CS47L92=m
+
+config SND_SOC_MADERA_SLIMBUS
+	tristate "Cirrus Logic Madera SLIMbus audio support"
+	depends on SND_SOC_MADERA && SLIMBUS
+	help
+	  Enable SLIMbus stream allocation, preparation, activation, and
+	  channel-map reporting for Cirrus Logic Madera class audio codecs
+	  whose audio interface sits on a SLIMbus device separate from the
+	  SPI/I2C control bus (such as CS47L35).
 
 config SND_SOC_MAX98088
 	tristate "Maxim MAX98088/9 Low-Power, Stereo Audio Codec"
