@@ -90,22 +90,6 @@
 		};
 	};
 
-	/*
-	 * This is here until we have a driver for QPNP LCDB regulator.
-	 * It can emulate both positive LDO and negative NCP supplies for panel.
-	 */
-	lcdb_fixed: lcdb-regulator {
-		compatible = "regulator-fixed";
-		regulator-name = "lcdb";
-		/*
-		 * Actual range for LCDB is 4.0 - 6.0V, but
-		 * stock bootloader sets voltage to 5.5 V
-		 */
-		regulator-min-microvolt = <5500000>;
-		regulator-max-microvolt = <5500000>;
-		regulator-boot-on;
-	};
-
 	reserved-memory {
 		#address-cells = <0x02>;
 		#size-cells = <0x02>;
@@ -376,7 +360,7 @@
 		pinctrl-names = "default", "sleep";
 		interrupts-extended = <&tlmm 67 IRQ_TYPE_EDGE_FALLING>;
 		vio-supply = <&vreg_l11a_1p8>;
-		vdd-supply = <&lcdb_fixed>;
+		vdd-supply = <&pm660l_lcdb_ldo>;
 		reset-gpios = <&tlmm 53 GPIO_ACTIVE_LOW>;
 		syna,reset-delay-ms = <220>;
 		syna,startup-delay-ms = <2000>;
@@ -420,8 +404,8 @@
 		pinctrl-1 = <&mdss_dsi_sleep &mdss_te_sleep>;
 
 		vddio-supply = <&vreg_l11a_1p8>;
-		vddneg-supply = <&lcdb_fixed>;
-		vddpos-supply = <&lcdb_fixed>;
+		vddneg-supply = <&pm660l_lcdb_ncp>;
+		vddpos-supply = <&pm660l_lcdb_ldo>;
 
 		port {
 			panel_in: endpoint {
@@ -507,6 +491,18 @@
 		flash-max-microamp = <1000000>;
 		flash-max-timeout-us = <1280000>;
 	};
+};
+
+&pm660l_lcdb {
+	status = "okay";
+};
+
+&pm660l_lcdb_ldo {
+	regulator-boot-on;
+};
+
+&pm660l_lcdb_ncp {
+	regulator-boot-on;
 };
 
 &pm660l_wled {

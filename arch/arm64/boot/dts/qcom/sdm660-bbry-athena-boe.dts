@@ -18,3 +18,13 @@
 &focaltech_touchscreen {
 	status = "okay";
 };
+
+&pm660l_lcdb_ldo {
+	regulator-min-microvolt = <5500000>;
+	regulator-max-microvolt = <5500000>;
+};
+
+&pm660l_lcdb_ncp {
+	regulator-min-microvolt = <5500000>;
+	regulator-max-microvolt = <5500000>;
+};
