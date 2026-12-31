@@ -313,8 +313,15 @@ static void qcom_smgr_buffering_report_handler(struct qmi_handle *hdl,
 		container_of(hdl, struct qcom_smgr, sns_smgr_hdl);
 	struct sns_smgr_buffering_report_ind *ind =
 		(struct sns_smgr_buffering_report_ind *)data;
+	struct {
+		u32 values[3];
+		s64 timestamp __aligned(8);
+	} scan = {};
 	struct qcom_smgr_sensor *sensor;
 	u8 i;
+
+	if (!ind->samples_len)
+		return;
 
 	for (i = 0; i < smgr->sensor_count; ++i) {
 		sensor = &smgr->sensors[i];
@@ -331,9 +338,9 @@ static void qcom_smgr_buffering_report_handler(struct qmi_handle *hdl,
 		 * Since we are matching report rate with sample rate, we only
 		 * get a single sample in every report.
 		 */
-		iio_push_to_buffers_with_timestamp(sensor->iio_dev,
-						   ind->samples[0].values,
-						   ind->metadata.timestamp);
+		memcpy(scan.values, ind->samples[0].values, sizeof(scan.values));
+		iio_push_to_buffers_with_ts(sensor->iio_dev, &scan, sizeof(scan),
+					    ind->metadata.timestamp);
 
 		break;
 	}
@@ -454,15 +461,15 @@ static int qcom_smgr_iio_read_avail(struct iio_dev *iio_dev,
 				    long mask)
 {
 	struct qcom_smgr_iio_priv *priv = iio_priv(iio_dev);
-	const int samp_freq_vals[3] = {
-		1, 1, priv->sensor->data_types[0].cur_sample_rate
-	};
 
 	switch (mask) {
 	case IIO_CHAN_INFO_SAMP_FREQ:
+		priv->samp_freq_vals[0] = 1;
+		priv->samp_freq_vals[1] = 1;
+		priv->samp_freq_vals[2] = priv->sensor->data_types[0].max_sample_rate;
 		*type = IIO_VAL_INT;
-		*vals = samp_freq_vals;
-		*length = ARRAY_SIZE(samp_freq_vals);
+		*vals = priv->samp_freq_vals;
+		*length = ARRAY_SIZE(priv->samp_freq_vals);
 		return IIO_AVAIL_RANGE;
 	}
 
