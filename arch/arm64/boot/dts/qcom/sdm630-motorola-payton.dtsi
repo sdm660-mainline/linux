@@ -505,9 +505,7 @@
 	compatible = "qcom,sdm660-sndcard";
 	model = "Motorola Moto X4";
 
-	widgets = "Headphone", "Headphone Jack",
-		  "Microphone", "Mic Jack",
-		  "Speaker", "Speaker";
+	widgets = "Speaker", "Speaker";
 
 	audio-routing = "IN1ALN", "MICBIAS2A",
 			"IN1ALP", "MICBIAS2A",
