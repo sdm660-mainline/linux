@@ -1437,7 +1437,11 @@ static struct snd_soc_dai_driver cs47l35_dai[] = {
 			.rates = MADERA_RATES,
 			.formats = MADERA_FORMATS,
 		 },
+#if IS_REACHABLE(CONFIG_SND_SOC_MADERA_SLIMBUS)
+		.ops = &madera_slim_dai_ops,
+#else
 		.ops = &madera_simple_dai_ops,
+#endif
 	},
 	{
 		.name = "cs47l35-slim2",
@@ -1456,7 +1460,11 @@ static struct snd_soc_dai_driver cs47l35_dai[] = {
 			.rates = MADERA_RATES,
 			.formats = MADERA_FORMATS,
 		 },
+#if IS_REACHABLE(CONFIG_SND_SOC_MADERA_SLIMBUS)
+		.ops = &madera_slim_dai_ops,
+#else
 		.ops = &madera_simple_dai_ops,
+#endif
 	},
 	{
 		.name = "cs47l35-cpu-voicectrl",
