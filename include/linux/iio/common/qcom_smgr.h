@@ -55,6 +55,7 @@ struct qcom_smgr_sensor {
 
 struct qcom_smgr_iio_priv {
 	struct qcom_smgr_sensor *sensor;
+	int samp_freq_vals[3];
 };
 
 extern const struct iio_buffer_setup_ops qcom_smgr_buffer_ops;
