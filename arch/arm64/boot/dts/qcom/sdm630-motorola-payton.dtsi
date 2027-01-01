@@ -7,6 +7,8 @@
 #include <dt-bindings/gpio/gpio.h>
 #include <dt-bindings/input/input.h>
 #include <dt-bindings/pinctrl/qcom,pmic-gpio.h>
+#include <dt-bindings/sound/qcom,q6afe.h>
+#include <dt-bindings/sound/qcom,q6asm.h>
 #include "sdm630.dtsi"
 #include "pm660.dtsi"
 #include "pm660l.dtsi"
@@ -123,6 +125,13 @@
 		};
 	};
 
+	vreg_dummy: regulator-dummy {
+		compatible = "regulator-fixed";
+		regulator-name = "dummy";
+
+		regulator-always-on;
+	};
+
 	vph_pwr: regulator-vph-pwr {
 		compatible = "regulator-fixed";
 		regulator-name = "vph_pwr";
@@ -146,6 +155,80 @@
 
 &blsp1_uart2 {
 	status = "okay";
+};
+
+&blsp_i2c2 {
+	status = "okay";
+
+	cs35l35: amplifier@40 {
+		compatible = "cirrus,cs35l35";
+		reg = <0x40>;
+		#sound-dai-cells = <1>;
+
+		/* Mainline cs35l35_reset() drives 0 to assert, 1 to release */
+		reset-gpios = <&tlmm 63 GPIO_ACTIVE_HIGH>;
+		interrupts-extended = <&tlmm 76 IRQ_TYPE_LEVEL_LOW>;
+
+		VA-supply = <&vreg_dummy>;
+		VP-supply = <&vreg_dummy>;
+
+		cirrus,boost-ind-nanohenry = <1200>;
+		cirrus,boost-peak-milliamp = <2460>;
+
+		pinctrl-names = "default";
+		pinctrl-0 = <&cs35l35_reset_default>, <&cs35l35_irq_default>;
+	};
+};
+
+&blsp_spi7 {
+	status = "okay";
+
+	cs47l35: codec@0 {
+		compatible = "cirrus,cs47l35";
+		reg = <0>;
+		spi-max-frequency = <26000000>;
+		#sound-dai-cells = <1>;
+
+		clocks = <&sleep_clk>;
+		clock-names = "mclk2";
+
+		interrupts-extended = <&tlmm 21 IRQ_TYPE_LEVEL_LOW>;
+		interrupt-controller;
+		#interrupt-cells = <2>;
+
+		gpio-controller;
+		#gpio-cells = <2>;
+
+		reset-gpios = <&tlmm 55 GPIO_ACTIVE_LOW>;
+
+		AVDD-supply = <&vreg_l13a_1p8>;
+		DBVDD1-supply = <&vreg_l13a_1p8>;
+		DBVDD2-supply = <&vreg_l13a_1p8>;
+		CPVDD1-supply = <&vreg_l13a_1p8>;
+		CPVDD2-supply = <&vreg_l14a_1p8>;
+		DCVDD-supply = <&vreg_l13a_1p8>;
+		SPKVDD-supply = <&vreg_dummy>;
+
+		pinctrl-names = "default";
+		pinctrl-0 = <&cs47l35_irq_default>, <&cs47l35_reset_default>,
+			    <&cs47l35_mclk2_default>, <&cs47l35_pin_settings>;
+
+		cs47l35_pin_settings: pin-settings {
+			aif1-pins {
+				groups = "aif1";
+				function = "aif1";
+				bias-bus-hold;
+			};
+
+			gpio3-pins {
+				groups = "gpio3";
+				function = "opclk";
+				drive-push-pull;
+				bias-disable;
+				output-low;
+			};
+		};
+	};
 };
 
 &mdss {
@@ -193,6 +276,18 @@
 	status = "okay";
 };
 
+&pm660_gpios {
+	cs47l35_mclk2_default: cs47l35-mclk2-default-state {
+		pins = "gpio2";
+		function = PMIC_GPIO_FUNC_FUNC1;
+
+		input-disable;
+		output-enable;
+		bias-pull-down;
+		power-source = <0>;
+	};
+};
+
 &pm660_rradc {
 	status = "okay";
 };
@@ -224,6 +319,16 @@
 	linux,code = <KEY_VOLUMEDOWN>;
 
 	status = "okay";
+};
+
+&q6asmdai {
+	dai@0 {
+		reg = <MSM_FRONTEND_DAI_MULTIMEDIA1>;
+	};
+
+	dai@1 {
+		reg = <MSM_FRONTEND_DAI_MULTIMEDIA2>;
+	};
 };
 
 &qusb2phy0 {
@@ -339,6 +444,17 @@
 			regulator-max-microvolt = <1950000>;
 		};
 
+		vreg_l13a_1p8: l13 {
+			regulator-min-microvolt = <1780000>;
+			regulator-max-microvolt = <1950000>;
+		};
+
+		vreg_l14a_1p8: l14 {
+			regulator-min-microvolt = <1710000>;
+			regulator-max-microvolt = <1900000>;
+			regulator-always-on;
+		};
+
 		vreg_l19a_3p3: l19 {
 			regulator-min-microvolt = <3200000>;
 			regulator-max-microvolt = <3400000>;
@@ -366,9 +482,140 @@
 	status = "okay";
 };
 
+&slim_ngd {
+	status = "okay";
+
+	slim@1 {
+		reg = <1>;
+		#address-cells = <2>;
+		#size-cells = <0>;
+
+		cs47l35_slim: codec@0,0 {
+			compatible = "slim1fa,6360";
+			reg = <0 0>;
+		};
+	};
+};
+
+&slimbam {
+	status = "okay";
+};
+
+&sound {
+	compatible = "qcom,sdm660-sndcard";
+	model = "Motorola Moto X4";
+
+	widgets = "Speaker", "Speaker";
+
+	audio-routing = "IN1ALN", "MICBIAS2A",
+			"IN1ALP", "MICBIAS2A",
+			"IN2LN", "MICBIAS2A",
+			"IN2LP", "MICBIAS2A",
+			"IN2RN", "MICBIAS2B",
+			"IN2RP", "MICBIAS2B",
+			"IN1BRN", "MICBIAS1B",
+			"IN1BRP", "MICBIAS1B",
+			"Headphone Jack", "HPOUTL",
+			"Headphone Jack", "HPOUTR",
+			"OPCLK", "SYSCLK",
+			"AMP Playback", "OPCLK",
+			"Speaker", "SPK";
+
+	mm1-dai-link {
+		link-name = "MultiMedia1";
+		cpu {
+			sound-dai = <&q6asmdai MSM_FRONTEND_DAI_MULTIMEDIA1>;
+		};
+	};
+
+	mm2-dai-link {
+		link-name = "MultiMedia2";
+		cpu {
+			sound-dai = <&q6asmdai MSM_FRONTEND_DAI_MULTIMEDIA2>;
+		};
+	};
+
+	slim0-rx-dai-link {
+		link-name = "SLIMBUS_0_RX";
+		cpu {
+			sound-dai = <&q6afedai SLIMBUS_0_RX>;
+		};
+		platform {
+			sound-dai = <&q6routing>;
+		};
+		codec {
+			sound-dai = <&cs47l35 3>;
+		};
+	};
+
+	slim5-rx-dai-link {
+		link-name = "SLIMBUS_5_RX";
+		cpu {
+			sound-dai = <&q6afedai SLIMBUS_5_RX>;
+		};
+		platform {
+			sound-dai = <&q6routing>;
+		};
+		codec {
+			sound-dai = <&cs47l35 4>;
+		};
+	};
+
+	slim0-tx-dai-link {
+		link-name = "SLIMBUS_0_TX";
+		cpu {
+			sound-dai = <&q6afedai SLIMBUS_0_TX>;
+		};
+		platform {
+			sound-dai = <&q6routing>;
+		};
+		codec {
+			sound-dai = <&cs47l35 3>;
+		};
+	};
+
+	amp-dai-link {
+		link-name = "CS35L35";
+		cpu {
+			sound-dai = <&cs47l35 0>;
+		};
+		codec {
+			sound-dai = <&cs35l35 0>;
+		};
+	};
+};
+
 &tlmm {
 	/* blsp_spi1 */
 	gpio-reserved-ranges = <0 4>;
+
+	cs35l35_irq_default: cs35l35-irq-default-state {
+		pins = "gpio76";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-pull-up;
+	};
+
+	cs35l35_reset_default: cs35l35-reset-default-state {
+		pins = "gpio63";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-pull-up;
+	};
+
+	cs47l35_irq_default: cs47l35-irq-default-state {
+		pins = "gpio21";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-pull-up;
+	};
+
+	cs47l35_reset_default: cs47l35-reset-default-state {
+		pins = "gpio55";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-pull-up;
+	};
 
 	panel_reset_active: panel-reset-active-state {
 		pins = "gpio53";
